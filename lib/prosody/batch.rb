@@ -1,0 +1,186 @@
+# frozen_string_literal: true
+
+module Prosody
+  # An error of a batch object or a batch access that a retry cannot fix.
+  # A batch method that raises a {PermanentError} gives this class.
+  class PermanentBatchError < PermanentError; end
+
+  # An error of a batch object or a batch access that a retry can fix. Prosody
+  # raises it when it refuses an access, for example a second access of a batch
+  # inside its own block, or a {Context#commit} inside a batch block.
+  class TransientBatchError < TransientError; end
+
+  # A frozen batch definition. Make one with {Prosody.batch}, give it to
+  # {Client#subscribe}, and use it with {Context#batch} in the handler.
+  class BatchDefinition
+    # @return [Class, #call] the class or the factory that makes each object
+    attr_reader :factory
+
+    # @return [String] the name that errors, logs, and spans show
+    attr_reader :name
+
+    # @return [Hash{String => Object}] the options, as {Prosody.batch} got them
+    attr_reader :options
+
+    # @api private
+    def initialize(factory, name, options)
+      @factory = factory
+      @name = name
+      @options = options.freeze
+      freeze
+    end
+  end
+
+  # Defines a batch: an object that collects the writes of a handler to
+  # another system, such as rows for one multi-row insert. Prosody makes one
+  # object for each key and attempt, shares it across the calls of a key run,
+  # and flushes it once at the end of the attempt.
+  #
+  # The object must have +flush+. It can also have +pre_flush+, +post_flush+,
+  # +abort+, +size+, and +merge!+. Prosody calls each method in a fiber of the
+  # handler's task processor, as it calls handlers. +flush+ and +pre_flush+ get
+  # +Async::Stop+ when Prosody cancels them. A method that raises a
+  # {PermanentError} fails the attempt permanently. Any other error is
+  # transient.
+  #
+  # - +flush+ makes the work durable. A retry can flush the same work again,
+  #   so make it idempotent.
+  # - +pre_flush+ makes the work ready for a second phase. +flush+ then runs
+  #   only after the keyed state and every other pre-flush succeed.
+  # - +post_flush+ runs after Prosody commits the source.
+  # - +abort+ releases the work of a failed attempt. A public +abort+ is
+  #   necessary: Prosody never calls the private +Kernel#abort+.
+  # - +size+ returns the size of the work, as an Integer. +max_size+ needs it.
+  # - +merge!(other)+ adds the work of +other+ to the receiver, as
+  #   +Hash#merge!+ does. +max_wait+ needs it.
+  #
+  # @param factory [Class, #call] a class whose +new+ takes no arguments, or an
+  #   object whose +call+ returns a new batch object. The factory can do I/O.
+  #   Prosody finds the methods of a class when you subscribe, and the methods
+  #   of each object that a +call+ returns.
+  # @param max_wait [Numeric, nil] seconds that an attempt waits for other keys
+  #   to join a group flush
+  # @param max_size [Integer, nil] the +size+ at which the object ends its run
+  # @param max_messages [Integer, nil] the messages at which the object ends
+  #   its run
+  # @return [BatchDefinition] a frozen definition
+  # @raise [TypeError] if the factory is not a class and has no +call+
+  #
+  # @note +merge!+ changes only the receiver. It reads +other+ and must not
+  #   change it, as +Hash#merge!+ does not change its argument.
+  #
+  # @example A bulk insert
+  #   class OrderRows
+  #     attr_reader :rows
+  #     def initialize = @rows = []
+  #     def flush = DB[:orders].insert_conflict.multi_insert(rows)
+  #     def size = rows.size
+  #     def merge!(other) = rows.concat(other.rows)
+  #   end
+  #
+  #   ROWS = Prosody.batch(OrderRows, max_size: 500, max_wait: 0.05)
+  def self.batch(factory, **options)
+    # The signature types the factory by its interfaces. This method checks it
+    # as an Object.
+    # @type var subject: untyped
+    subject = factory
+    name = if subject.is_a?(Class)
+      subject.name || subject.inspect
+    elsif subject.respond_to?(:call)
+      subject.inspect
+    else
+      raise TypeError, "Prosody.batch needs a class or an object that responds to #call"
+    end
+
+    options = options.to_h do |key, value|
+      [key.to_s, (key == :max_wait && !value.nil?) ? Configuration.duration_converter(value) : value]
+    end
+    BatchDefinition.new(factory, name, options)
+  end
+
+  # Refuses the batch accesses and commits that would wait for themselves. It
+  # records the definitions whose blocks are open in the fiber storage, which
+  # a new fiber copies from its parent.
+  #
+  # @api private
+  module BatchScope
+    KEY = :prosody_batch_scopes
+
+    # Runs the block with +definition+ open. A definition that is already open
+    # raises, because its second access waits for the first one to end.
+    def self.enter(definition)
+      previous = Fiber[KEY]
+      open = previous || []
+      if open.any? { |held| held.equal?(definition) }
+        raise TransientBatchError,
+          "a batch access ran inside an access of the same batch #{definition.name}. " \
+          "End each access before the next access of the same batch."
+      end
+
+      Fiber[KEY] = [*open, definition].freeze
+      begin
+        yield
+      ensure
+        Fiber[KEY] = previous
+      end
+    end
+
+    # Raises if a batch block is open. A commit waits for each open block to
+    # end, so a commit inside a block never ends.
+    def self.refuse_commit!
+      open = Fiber[KEY]
+      return if open.nil? || open.empty?
+
+      raise TransientBatchError,
+        "a commit ran inside the block of batch #{open.last.name}. A commit waits for the block " \
+        "to end, so it would never end. Call commit after the block."
+    end
+  end
+  private_constant :BatchScope
+
+  # Reopens the native context class to add batch access and the checkpoint.
+  class Context
+    # Gives the batch object of this attempt to the block, and returns the
+    # value of the block. The first access in an attempt makes the object.
+    # Later accesses get the same object, until a {#commit} flushes it. Do not
+    # keep the object after the block: Prosody can flush it at any time after
+    # the block ends.
+    #
+    # @param definition [BatchDefinition] a definition that the subscription
+    #   registered
+    # @yieldparam object [Object] the batch object of this attempt
+    # @return [Object] the value of the block
+    # @raise [TransientBatchError, PermanentBatchError] if Prosody refuses the
+    #   access, or if the factory fails
+    #
+    # @example
+    #   context.batch(ROWS) { |rows| rows.rows << message.payload }
+    def batch(definition)
+      raise ArgumentError, "Prosody::Context#batch needs a block" unless block_given?
+
+      BatchScope.enter(definition) do
+        lease = native_batch(definition)
+        begin
+          yield lease.object
+        ensure
+          lease.close
+        end
+      end
+    end
+
+    # Saves the attempt so far. It flushes the held sends, the held excises,
+    # and each batch object, and it makes the keyed state durable. In a key
+    # run, it also completes the earlier messages, so a later failure does not
+    # process them again. The next {#batch} access makes a new object.
+    #
+    # @return [void]
+    # @raise [TransientBatchError] inside a {#batch} block
+    # @raise [TransientStateError, PermanentStateError] if the checkpoint fails
+    def commit
+      BatchScope.refuse_commit!
+      native_commit
+    end
+
+    private :native_batch, :native_commit
+  end
+end

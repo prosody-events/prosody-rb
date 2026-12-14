@@ -140,6 +140,10 @@ impl Bridge {
     /// 2. Spawning a Rust task to await the future
     /// 3. Yielding until the result is pushed to the Queue
     ///
+    /// When the wait raises, as when its fiber stops, the result drops on
+    /// arrival instead of when the queue is garbage collected. A result that
+    /// holds a lock, such as a batch lease, then releases it at once.
+    ///
     /// # Arguments
     ///
     /// * `ruby` - Reference to the Ruby VM.
@@ -171,6 +175,9 @@ impl Bridge {
             async move {
                 let result = future.await;
                 let function = move |ruby: &Ruby| {
+                    if callback.is_closed(ruby) {
+                        return;
+                    }
                     let value = DynamicResult(AtomicTake::new(Box::new(result)));
                     if let Err(error) = callback.complete(ruby, value) {
                         error!("failed to complete Ruby callback: {error:#}");
@@ -185,8 +192,10 @@ impl Bridge {
         );
 
         // Yield until the result is available, then extract and return it
-        queue
-            .funcall::<_, _, &DynamicResult>(id!(ruby, "pop"), ())?
+        let result = queue
+            .funcall::<_, _, &DynamicResult>(id!(ruby, "pop"), ())
+            .inspect_err(|_| abandon(ruby, queue))?;
+        result
             .0
             .take()
             .ok_or_else(|| Error::new(ruby.exception_runtime_error(), "result already taken"))?
@@ -265,6 +274,18 @@ fn poll(rx: &Receiver<RubyFunction>, ruby: &Ruby) -> Result<(), BridgeError> {
     }
 
     Ok(())
+}
+
+/// Closes the queue of a wait that raised, and drops a result that already
+/// arrived. A result that arrives later sees the closed queue and drops.
+fn abandon(ruby: &Ruby, queue: Value) {
+    let drained = queue
+        .funcall::<_, _, Value>(id!(ruby, "close"), ())
+        .and_then(|_| queue.funcall::<_, _, Option<&DynamicResult>>(id!(ruby, "pop"), ()));
+    match drained {
+        Ok(result) => drop(result.and_then(|result| result.0.take())),
+        Err(error) => debug!("failed to close an abandoned bridge queue: {error:#}"),
+    }
 }
 
 /// Errors that can occur during bridge operations.

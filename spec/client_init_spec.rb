@@ -63,7 +63,8 @@ RSpec.describe Prosody::Client, integration: true do
       send_timeout stall_threshold shutdown_timeout poll_interval commit_interval statistics_interval fetch_wait
       retry_base max_retry_delay idempotence_ttl peer_registration_ttl
       cassandra_retention slab_size scheduler_max_wait monopolization_window
-      defer_base defer_max_delay defer_failure_window loader_seek_timeout timeout
+      defer_base defer_max_delay defer_failure_window loader_seek_timeout loader_cassandra_ttl timeout
+      kafka_connections_max_idle
     ]
 
     # Every duration option converts to a Rust Duration. A value that has no
@@ -84,11 +85,18 @@ RSpec.describe Prosody::Client, integration: true do
 
     # Each value is out of the core range. Core names the option in its error
     # only when the binding passes it to the consumer.
-    {statistics_interval: 0, partition_prefetch: "1 B", fetch_max_bytes: "1 B", fetch_wait: 0}.each do |option, value|
+    {
+      statistics_interval: 0, partition_prefetch: "1 B", fetch_max_bytes: "1 B", fetch_wait: 0,
+      max_run_length: 513
+    }.each do |option, value|
       it "passes #{option} to the consumer" do
         client = mock_client(option => value, :subscribed_topics => "consumer")
         expect { client.subscribe(CompleteHandler.new) }.to raise_error(RuntimeError, /#{option}/)
       end
+    end
+
+    it "passes kafka_connections_max_idle to the producer" do
+      expect { mock_client(kafka_connections_max_idle: 1) }.to raise_error(RuntimeError, /connections_max_idle/)
     end
 
     it "accepts a max_uncommitted above 65535" do

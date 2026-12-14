@@ -20,6 +20,7 @@ RSpec.describe Prosody::Configuration do
       expect(config.source_system).to be_nil
       expect(config.max_concurrency).to be_nil
       expect(config.max_uncommitted).to be_nil
+      expect(config.max_run_length).to be_nil
       expect(config.stall_threshold).to be_nil
       expect(config.shutdown_timeout).to be_nil
       expect(config.poll_interval).to be_nil
@@ -39,6 +40,7 @@ RSpec.describe Prosody::Configuration do
       expect(config.cassandra_datacenter).to be_nil
       expect(config.cassandra_rack).to be_nil
       expect(config.kafka_rack).to be_nil
+      expect(config.kafka_connections_max_idle).to be_nil
       expect(config.cassandra_user).to be_nil
       expect(config.cassandra_password).to be_nil
       expect(config.cassandra_retention).to be_nil
@@ -61,6 +63,7 @@ RSpec.describe Prosody::Configuration do
       expect(config.loader_cache_size).to be_nil
       expect(config.defer_store_cache_size).to be_nil
       expect(config.loader_seek_timeout).to be_nil
+      expect(config.loader_cassandra_ttl).to be_nil
       expect(config.loader_discard_threshold).to be_nil
       expect(config.telemetry_topic).to be_nil
       expect(config.telemetry_enabled).to be_nil
@@ -132,6 +135,8 @@ RSpec.describe Prosody::Configuration do
         defer_max_delay: 86400.0,
         defer_failure_window: 300.0,
         loader_seek_timeout: 30.0,
+        loader_cassandra_ttl: 604_800.0,
+        kafka_connections_max_idle: 120.0,
         idempotence_ttl: 604_800.0
       }.each do |field, value|
         it "sets and gets #{field}" do
@@ -150,6 +155,7 @@ RSpec.describe Prosody::Configuration do
         idempotence_cache_size: 10,
         max_concurrency: 3,
         max_uncommitted: 2,
+        max_run_length: 16,
         max_retries: 3,
         scheduler_cache_size: 8192,
         monopolization_cache_size: 8192,

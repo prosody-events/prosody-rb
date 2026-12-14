@@ -95,8 +95,11 @@ module Prosody
     # The handler must implement `on_message`, `on_excise`, and `on_timer`.
     #
     # @param handler [EventHandler] A handler object that processes messages
+    # @param batches [Array<BatchDefinition>] The batch definitions that the
+    #   handler uses with {Context#batch}
     # @return [void]
-    # @raise [ArgumentError] If a required handler method is missing
+    # @raise [ArgumentError] If a required handler method is missing, or if a
+    #   batch definition is invalid
     # @raise [RuntimeError] If subscription fails
     #
     # @example Subscribing with a handler
@@ -114,7 +117,7 @@ module Prosody
     #   end
     #
     #   client.subscribe(MyHandler.new)
-    def subscribe(handler)
+    def subscribe(handler, *batches)
       raise NotImplementedError, "This method is implemented natively in Rust"
     end
 

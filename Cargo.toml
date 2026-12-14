@@ -79,5 +79,7 @@ unwrap_used = "deny"
 verbose_file_reads = "warn"
 
 [patch.crates-io]
+# Temporary: build against unreleased prosody main. Remove after release.
+prosody = { git = "https://github.com/prosody-events/prosody", rev = "18887a54aa1acefd7d51c4168bd71c753cdd8849" }
 # TODO: Use a crates.io release after serde_magnus supports magnus 0.9.
 serde_magnus = { git = "https://github.com/hadronzoo/serde-magnus", rev = "27aee737829a6bca399289b6e64ce4bcc08bfd94" }

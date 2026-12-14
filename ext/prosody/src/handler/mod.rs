@@ -9,6 +9,7 @@
 //! 3. Schedules execution in the Ruby runtime
 //! 4. Properly handles error cases and shutdown scenarios
 
+use crate::batch::{self, Registered};
 use crate::bridge::{Bridge, BridgeError};
 use crate::handler::context::Context;
 use crate::handler::message::{ExciseMessage, Message};
@@ -22,6 +23,7 @@ use magnus::value::ReprValue;
 use magnus::{Error, IntoValue, Ruby, Value};
 use opentelemetry::propagation::TextMapCompositePropagator;
 use opentelemetry::trace::Status;
+use prosody::batch::erased::{ErasedDefinition, ErasedHandle};
 use prosody::consumer::event_context::EventContext;
 use prosody::consumer::message::ConsumerMessage;
 use prosody::consumer::middleware::FallibleHandler;
@@ -43,8 +45,8 @@ mod state;
 mod trigger;
 
 pub(crate) use state::{
-    NativeJsonDequeScan, NativeJsonMapScan, NativeMapKeyScan, key_query, position_query, run_state,
-    state_error,
+    NativeJsonDequeScan, NativeJsonMapScan, NativeMapKeyScan, key_query, position_query,
+    ruby_error, run_state, state_error,
 };
 
 /// A handler that bridges between Kafka messages and Ruby message processing
@@ -67,6 +69,9 @@ pub struct RubyHandler {
 
     /// OpenTelemetry propagator shared across contexts
     propagator: Arc<TextMapCompositePropagator>,
+
+    /// The batches that the subscription registered
+    batches: Arc<[Registered]>,
 }
 
 impl RubyHandler {
@@ -88,7 +93,37 @@ impl RubyHandler {
             handler: Arc::new(ThreadSafeValue::new(handler_instance, bridge.clone())),
             scheduler: Arc::new(Scheduler::new(ruby, bridge)?),
             propagator: Arc::new(new_propagator()),
+            batches: Arc::from([]),
         })
+    }
+
+    /// Converts the Ruby batch definitions of a subscription. Their factories
+    /// and methods run on this handler's task processor.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Ruby error if a definition does not convert or core refuses
+    /// it.
+    pub fn batch_definitions(
+        &self,
+        ruby: &Ruby,
+        definitions: &[Value],
+    ) -> Result<Vec<ErasedDefinition>, Error> {
+        definitions
+            .iter()
+            .map(|definition| batch::definition(ruby, *definition, &self.scheduler, &self.bridge))
+            .collect()
+    }
+
+    /// Gives the handler the core handle of each Ruby batch definition.
+    #[must_use]
+    pub fn with_batches(
+        mut self,
+        definitions: Vec<ThreadSafeValue>,
+        handles: Vec<ErasedHandle>,
+    ) -> Self {
+        self.batches = Registered::pair(definitions, handles);
+        self
     }
 
     async fn handle_record<C, P, M>(
@@ -124,6 +159,7 @@ impl RubyHandler {
             context.boxed(),
             self.bridge.clone(),
             self.propagator.clone(),
+            Arc::clone(&self.batches),
             demand,
         );
         let response_requested = message.response_requested();
@@ -244,12 +280,14 @@ impl FallibleHandler for RubyHandler {
     where
         C: EventContext<Payload = Self::Payload>,
     {
-        // Only process application timers; internal timers are handled by middleware
+        // Only process application timers; internal timers are handled by
+        // middleware
         if trigger.timer_type != TimerType::Application {
             return Ok(serde_json::Value::Null);
         }
 
-        // Create a new span for the on_timer operation as a child of the trigger's span
+        // Create a new span for the on_timer operation as a child of the
+        // trigger's span
         let span = info_span!(
             parent: trigger.span(),
             "on_timer",
@@ -278,6 +316,7 @@ impl FallibleHandler for RubyHandler {
             context.boxed(),
             self.bridge.clone(),
             self.propagator.clone(),
+            Arc::clone(&self.batches),
             demand,
         );
         let timer: Timer = trigger.into();

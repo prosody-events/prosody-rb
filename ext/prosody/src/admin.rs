@@ -30,19 +30,39 @@ pub struct AdminClient {
 impl AdminClient {
     /// Creates a new admin client with the specified bootstrap servers.
     ///
-    /// # Arguments
-    ///
-    /// * `ruby` - Reference to the Ruby VM
-    /// * `bootstrap_servers` - List of Kafka bootstrap server addresses
+    /// Ruby calls it as `new(bootstrap_servers,
+    /// kafka_connections_max_idle: nil)`. The idle limit is in seconds. A
+    /// `nil` limit uses `PROSODY_KAFKA_CONNECTIONS_MAX_IDLE`, or no limit
+    /// when that is unset.
     ///
     /// # Errors
     ///
     /// Returns a `Magnus::Error` if:
-    /// - The client cannot be created with the provided bootstrap servers
+    /// - An argument has the wrong type, or the idle limit has no `Duration`
+    ///   form
+    /// - The client cannot be created with the provided configuration
     /// - The bridge is not initialized
-    pub fn new(ruby: &Ruby, bootstrap_servers: Vec<String>) -> Result<Self, Error> {
+    pub fn new(ruby: &Ruby, args: &[Value]) -> Result<Self, Error> {
+        let args = scan_args::<(Vec<String>,), (), (), (), RHash, ()>(args)?;
+        let (bootstrap_servers,) = args.required;
+        let keywords = get_kwargs::<_, (), (Option<Option<f64>>,), ()>(
+            args.keywords,
+            &[],
+            &["kafka_connections_max_idle"],
+        )?;
+        let (idle,) = keywords.optional;
+
         let _guard = ensure_runtime_context(ruby);
-        let admin_config = AdminConfiguration::new(bootstrap_servers)
+        let mut builder = AdminConfiguration::builder();
+        builder.bootstrap_servers(bootstrap_servers);
+        if let Some(idle) = idle.flatten() {
+            builder.connections_max_idle(Some(
+                seconds("kafka_connections_max_idle", idle)
+                    .map_err(|error| Error::new(ruby.exception_arg_error(), error))?,
+            ));
+        }
+        let admin_config = builder
+            .build()
             .map_err(|error| Error::new(ruby.exception_runtime_error(), error.to_string()))?;
 
         let client = Arc::new(
@@ -153,7 +173,7 @@ pub fn init(ruby: &Ruby) -> Result<(), Error> {
     let class_id = id!(ruby, "AdminClient");
     let class = module.define_class(class_id, ruby.class_object())?;
 
-    class.define_singleton_method("new", function!(AdminClient::new, 1))?;
+    class.define_singleton_method("new", function!(AdminClient::new, -1))?;
     class.define_method(
         id!(ruby, "create_topic"),
         method!(AdminClient::create_topic, -1),

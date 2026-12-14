@@ -44,8 +44,7 @@ pub struct NativeConfiguration {
     /// Kafka consumer group ID
     group_id: Option<String>,
 
-    /// Global shared cache capacity across all partitions for message
-    /// deduplication
+    /// Capacity of the consumer duplicate cache, shared by all partitions
     idempotence_cache_size: Option<u32>,
 
     /// Version string for cache-busting deduplication hashes
@@ -68,6 +67,9 @@ pub struct NativeConfiguration {
 
     /// Maximum number of messages to process before committing offsets
     max_uncommitted: Option<u32>,
+
+    /// Maximum number of queued messages of one key in one run
+    max_run_length: Option<u32>,
 
     /// Threshold in seconds after which a stalled consumer is detected
     stall_threshold: Option<f64>,
@@ -96,6 +98,10 @@ pub struct NativeConfiguration {
 
     /// Availability zone of this process, sent to Kafka as `client.rack`
     kafka_rack: Option<String>,
+
+    /// Time without traffic after which a Kafka client closes a broker
+    /// connection (in seconds)
+    kafka_connections_max_idle: Option<f64>,
 
     /// Operation mode of the client (`pipeline`, `low_latency`, `best_effort`)
     mode: Option<String>,
@@ -196,6 +202,9 @@ pub struct NativeConfiguration {
     /// Timeout for Kafka loader seek operations (in seconds).
     loader_seek_timeout: Option<f64>,
 
+    /// How long the Cassandra tier of the loader keeps a message (in seconds).
+    loader_cassandra_ttl: Option<f64>,
+
     /// Messages to read sequentially before seeking.
     loader_discard_threshold: Option<i64>,
 
@@ -246,9 +255,9 @@ pub struct NativeConfiguration {
     /// Capacity of the owning keyed-state cache.
     state_owned_cache_size: Option<String>,
 
-    /// Size at which the local keyed-state cache flushes a partition's
-    /// in-memory writes to disk. `None` uses `PROSODY_STATE_MEMTABLE_SIZE`,
-    /// or the engine default of 64 MiB when that is unset.
+    /// Budget for the in-memory writes of the local keyed-state cache, for
+    /// all assigned partitions together. `None` uses
+    /// `PROSODY_STATE_MEMTABLE_SIZE`, or 192 MiB when that is unset.
     state_memtable_size: Option<String>,
 
     /// Capacity of the published-state read-through cache.
@@ -345,6 +354,7 @@ impl<'a> TryFrom<&'a NativeConfiguration> for ConsumerBuilders {
 
         // Route the shared Kafka message loader settings onto the consumer.
         if config.loader_cache_size.is_some()
+            || config.loader_cassandra_ttl.is_some()
             || config.loader_seek_timeout.is_some()
             || config.loader_discard_threshold.is_some()
         {
@@ -352,6 +362,10 @@ impl<'a> TryFrom<&'a NativeConfiguration> for ConsumerBuilders {
 
             if let Some(cache_size) = &config.loader_cache_size {
                 loader.cache_size(*cache_size as usize);
+            }
+
+            if let Some(ttl) = &config.loader_cassandra_ttl {
+                loader.cassandra_ttl(seconds("loader_cassandra_ttl", *ttl)?);
             }
 
             if let Some(seek_timeout) = &config.loader_seek_timeout {

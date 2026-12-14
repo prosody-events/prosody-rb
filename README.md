@@ -10,6 +10,7 @@ strategies, and integrated OpenTelemetry support for distributed tracing.
 - **Kafka Producer**: Idempotent delivery with configurable retries
 - **Timer System**: Persistent scheduled execution backed by Cassandra or in-memory store
 - **Keyed State**: Per-key value/map/deque collections that survive across events, transactional by default
+- **Batches**: Collect the writes of many events to another system and flush them once, with held sends and checkpoints
 - **Quality of Service**: Fair scheduling limits concurrency and prevents failures from starving fresh traffic. Pipeline mode adds deferred retry and monopolization detection
 - **Distributed Tracing**: OpenTelemetry integration for tracing message flow across services
 - **Backpressure**: Stops reading a partition when handlers fall behind
@@ -175,7 +176,7 @@ with a transient error, routing them through defer.
 client = Prosody::Client.new(
   group_id: "my-consumer-group",
   subscribed_topics: "my-topic",
-  monopolization_enabled: true,     # Enable detection (default: true)
+  monopolization_enabled: true,     # Enable detection (default: false)
   monopolization_threshold: 0.9,    # Reject keys using >90% of window
   monopolization_window: 300.0      # 5-minute window
 )
@@ -738,6 +739,74 @@ The default cache window is five seconds. Set `read_cache:` to select a differen
 
 To stop publication, deploy the definition with `published: false`. Keep the definition registered during that deployment. Keep the subsystem configured during that deployment.
 
+## Batches
+
+A batch object collects the writes of a handler to another system, such as the rows of one multi-row insert or one open database transaction. Prosody makes one object for each key and attempt. It shares the object across the calls of a [key run](CONFIGURATION.md#key-runs), and it flushes the object once, before it commits the source.
+
+Define a batch from a class or from a factory. Register it when you subscribe. Use the object inside a `context.batch` block:
+
+```ruby
+class OrderRows
+  attr_reader :rows
+
+  def initialize = @rows = []
+
+  # Required. A retry can flush the same rows again, so make the write idempotent.
+  def flush = DB[:orders].insert_conflict.multi_insert(rows)
+
+  # Optional. max_size needs it.
+  def size = rows.size
+
+  # Optional. max_wait needs it. Change only the receiver, as Hash#merge! does.
+  def merge!(other) = rows.concat(other.rows)
+end
+
+ROWS = Prosody.batch(OrderRows, max_size: 500, max_messages: 100, max_wait: 0.05)
+
+class OrderHandler < Prosody::EventHandler
+  def on_message(context, message)
+    context.batch(ROWS) { |batch| batch.rows << message.payload }
+  end
+
+  def on_excise(context, message) = nil
+  def on_timer(context, timer) = nil
+end
+
+client.subscribe(OrderHandler.new, ROWS)
+```
+
+A factory is any object with `call`, such as a lambda or a `Method`. It can do I/O, such as open a transaction: `Prosody.batch(-> { LedgerTx.open })`. Prosody finds the methods of a class when you subscribe, and the methods of each object that a factory returns.
+
+A batch object can have these methods:
+
+- `flush` (required) makes the work durable.
+- `pre_flush` makes the work ready for a second phase. Prosody then calls `flush` only after the keyed state and every other pre-flush succeed.
+- `post_flush` runs after Prosody commits the source.
+- `abort` releases the work of a failed attempt. Prosody calls only a public `abort`, never the private `Kernel#abort`.
+- `size` returns the size of the work as an Integer. The object ends its run when `size` reaches `max_size`.
+- `merge!(other)` adds the work of `other` to the receiver. With `max_wait`, an attempt waits up to that many seconds for other keys. Prosody then makes a group object with the factory, merges each member into it, and flushes it once.
+
+`max_messages` ends a run when the object holds that many messages. An unknown option, a zero limit, or a missing method of a class makes `subscribe` raise. A missing method of an object that a factory makes raises `Prosody::TransientBatchError` from `context.batch`.
+
+Prosody calls each method in a fiber of the handler's task processor, as it calls handlers. `flush` and `pre_flush` get `Async::Stop` when Prosody cancels them. A method that raises a `Prosody::PermanentError` fails the attempt permanently. Any other error is transient.
+
+`context.batch` returns the value of its block. Do not keep the object after the block. A second access of the same batch inside its own block, or a `context.commit` inside a block, raises `Prosody::TransientBatchError`, because it would wait for itself.
+
+### Held sends and checkpoints
+
+`context.send_message` and `context.excise` hold a record until the attempt succeeds. A failed attempt sends nothing. `context.commit` is a checkpoint. It flushes the held records and each batch object so far, and makes the keyed state durable. A later failure does not undo it. The next `context.batch` gets a new object.
+
+```ruby
+def on_message(context, message)
+  context.send_message("order-audit", message.key, {"order" => message.payload["id"]})
+  context.excise("order-drafts", message.key)
+  context.commit
+  context.batch(ROWS) { |batch| batch.rows << message.payload }
+end
+```
+
+`client.send_message` and `client.excise` still send at once. Prosody also holds the answer to a request message. Every record that Prosody sends carries an identity: the payload's `id`, or else an identity that Prosody makes. A consumer uses it to skip a copy of a record that it already processed. You never supply an identity.
+
 ## Timer Functionality
 
 Prosody supports timer-based delayed execution within message handlers. When a timer fires, your handler's `on_timer` method will be called:
@@ -1148,7 +1217,7 @@ Ensure you have thoroughly tested your changes before merging to `main`.
 - `consumer_state`: Get the client state (`:shut_down`, `:unconfigured`, `:configured`, or `:running`).
 - `source_system`: Get the source system identifier configured for the client.
 - `state(subsystem, definition)`: Open a typed, read-only published value, map, set, or deque.
-- `subscribe(handler)`: Start event processing with the specified handler.
+- `subscribe(handler, *batches)`: Start event processing with the specified handler and the batch definitions that it uses.
 - `unsubscribe`: Stop the consumer. You can subscribe again later.
 - `shutdown`: Stop all client services. Concurrent and repeated calls wait for the same operation.
 - `assigned_partition_count`: Get the number of partitions currently assigned to this consumer.
@@ -1156,7 +1225,7 @@ Ensure you have thoroughly tested your changes before merging to `main`.
 
 ### Prosody::AdminClient
 
-- `new(bootstrap_servers)`: Create an admin client for the specified Kafka servers.
+- `new(bootstrap_servers, kafka_connections_max_idle: nil)`: Create an admin client for the specified Kafka servers. `kafka_connections_max_idle` is the idle limit of broker connections in seconds. A `nil` value uses `PROSODY_KAFKA_CONNECTIONS_MAX_IDLE`, or no limit.
 - `create_topic(name, partitions, replication_factor, cleanup_policy: nil, retention: nil)`: Create a Kafka topic. `cleanup_policy` is a Kafka cleanup policy such as `"delete"`, `"compact"`, or `"delete,compact"`. `retention` is the message retention in seconds. A `nil` keyword uses the cluster default.
 - `delete_topic(name)`: Delete a Kafka topic.
 
@@ -1236,6 +1305,10 @@ Represents the current event context:
 - `on_cancel`: Wait until cancellation occurs.
 - `demand`: A `Prosody::Demand` that tells whether this call is a normal delivery or a retry. `kind` is `:normal` or `:failure`, and `normal?` and `failure?` test it. `retries` is the number of retries: 0 for a normal delivery and 1 on the first retry. The count is an estimate. Keep an exact attempt count in keyed state if you need one.
 - `state(definition)`: Bind a registered collection for the current attempt. An unregistered or mismatched definition raises `PermanentStateError`. See [Keyed State](#keyed-state).
+- `batch(definition) { |object| ... }`: Give the batch object of this attempt to the block, and return the value of the block. See [Batches](#batches).
+- `send_message(String topic, String key, Prosody::json_value payload)`: Hold a record until the attempt succeeds.
+- `excise(String topic, String key)`: Hold an excise record until the attempt succeeds.
+- `commit`: Flush the held records, the batch objects, and the keyed state so far.
 
 Timer scheduling methods:
 
@@ -1320,6 +1393,12 @@ Handler error types:
 - `Prosody::EventHandlerError`: Base class for classified handler errors.
 - `Prosody::TransientError`: Marks an error as retriable.
 - `Prosody::PermanentError`: Marks an error as final.
+
+### Batches
+
+- `Prosody.batch(factory, max_wait: nil, max_size: nil, max_messages: nil)`: Define a batch from a class or from an object with `call`. It returns a frozen `Prosody::BatchDefinition` with `factory`, `name`, and `options`.
+- `Prosody::TransientBatchError < Prosody::TransientError`: Reports a batch error that Prosody can retry, such as a refused access.
+- `Prosody::PermanentBatchError < Prosody::PermanentError`: Reports a batch error that another attempt cannot resolve.
 
 ### Configuration
 

@@ -24,6 +24,7 @@ use std::sync::{LazyLock, OnceLock};
 use tokio::runtime::{Builder, Runtime};
 
 mod admin;
+mod batch;
 mod bridge;
 mod client;
 mod gvl;
@@ -100,6 +101,7 @@ mod entry {
     #[magnus::init]
     fn init(ruby: &Ruby) -> Result<(), Error> {
         crate::admin::init(ruby)?;
+        crate::batch::init(ruby)?;
         crate::bridge::init(ruby)?;
         crate::handler::init(ruby)?;
         crate::published::init(ruby)?;

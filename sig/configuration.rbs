@@ -47,7 +47,7 @@ module Prosody
     def send_timeout: () -> Float?
     def send_timeout=: (Numeric) -> Float
 
-    # Time threshold for detecting stalled consumers (seconds)
+    # Time threshold for detecting stalled consumers (seconds), from 1 ms to 24 h
     def stall_threshold: () -> Float?
     def stall_threshold=: (Numeric) -> Float
 
@@ -88,6 +88,12 @@ module Prosody
     def kafka_rack: () -> String?
     def kafka_rack=: (_ToS) -> String
 
+    # Time without traffic after which each Kafka client closes a broker
+    # connection (seconds), at least 62. Uses PROSODY_KAFKA_CONNECTIONS_MAX_IDLE
+    # when omitted. Default: no limit.
+    def kafka_connections_max_idle: () -> Float?
+    def kafka_connections_max_idle=: (Numeric) -> Float
+
     # Base delay for retry operations (seconds)
     def retry_base: () -> Float?
     def retry_base=: (Numeric) -> Float
@@ -96,7 +102,7 @@ module Prosody
     def max_retry_delay: () -> Float?
     def max_retry_delay=: (Numeric) -> Float
 
-    # Capacity of the producer idempotence cache and the consumer deduplication cache
+    # Capacity of the consumer duplicate cache
     def idempotence_cache_size: () -> Integer?
     def idempotence_cache_size=: (Integer | _ToInt) -> Integer
 
@@ -112,9 +118,17 @@ module Prosody
     def max_concurrency: () -> Integer?
     def max_concurrency=: (Integer | _ToInt) -> Integer
 
-    # Maximum messages to process before committing offsets
+    # Maximum messages to process before committing offsets, at most 1024.
+    # Default: the largest of 64, two times max_concurrency, and two times
+    # max_run_length.
     def max_uncommitted: () -> Integer?
     def max_uncommitted=: (Integer | _ToInt) -> Integer
+
+    # Maximum queued messages of one key in one run, from 1 to 512. 1 turns
+    # runs off. Uses PROSODY_MAX_RUN_LENGTH when omitted. Default: half of
+    # max_uncommitted.
+    def max_run_length: () -> Integer?
+    def max_run_length=: (Integer | _ToInt) -> Integer
 
     # Maximum number of retry attempts
     def max_retries: () -> Integer?
@@ -184,7 +198,7 @@ module Prosody
     def cassandra_password: () -> String?
     def cassandra_password=: (_ToS) -> String
 
-    # Cassandra data retention period (seconds)
+    # Cassandra data retention period (seconds), at least 60
     def cassandra_retention: () -> Float?
     def cassandra_retention=: (Numeric) -> Float
 
@@ -208,7 +222,7 @@ module Prosody
     def scheduler_cache_size: () -> Integer?
     def scheduler_cache_size=: (Integer | _ToInt) -> Integer
 
-    # Monopolization detection enabled
+    # Monopolization detection enabled. Default: false
     def monopolization_enabled: () -> bool?
     def monopolization_enabled=: (untyped) -> bool
 
@@ -252,6 +266,11 @@ module Prosody
     def loader_cache_size: () -> Integer?
     def loader_cache_size=: (Integer | _ToInt) -> Integer
 
+    # How long the Cassandra cache of the loader keeps a message (seconds).
+    # Env: PROSODY_LOADER_CASSANDRA_TTL. Default: 7 days
+    def loader_cassandra_ttl: () -> Float?
+    def loader_cassandra_ttl=: (Numeric) -> Float
+
     # Kafka loader seek timeout (seconds). Env: PROSODY_LOADER_SEEK_TIMEOUT. Default: 30
     def loader_seek_timeout: () -> Float?
     def loader_seek_timeout=: (Numeric) -> Float
@@ -260,7 +279,7 @@ module Prosody
     def loader_discard_threshold: () -> Integer?
     def loader_discard_threshold=: (Integer | _ToInt) -> Integer
 
-    # Handler execution timeout (seconds)
+    # Handler execution timeout (seconds), below stall_threshold
     def timeout: () -> Float?
     def timeout=: (Numeric) -> Float
 
@@ -304,11 +323,10 @@ module Prosody
     def state_owned_cache_size: () -> String?
     def state_owned_cache_size=: (String | _ToS) -> String
 
-    # Bytes of in-memory writes the local keyed-state cache holds for each
-    # assigned partition before it flushes them to disk. Accepts a
-    # human-readable size. Memory use scales with the number of assigned
-    # partitions. Uses PROSODY_STATE_MEMTABLE_SIZE when omitted. Otherwise,
-    # the engine uses its default of 64 MiB.
+    # Budget for the in-memory writes of the local keyed-state cache, for all
+    # assigned partitions together. Accepts a human-readable size of at least
+    # 8 MiB. Each partition uses at most 64 MiB. Uses
+    # PROSODY_STATE_MEMTABLE_SIZE when omitted. Otherwise, the budget is 192 MiB.
     def state_memtable_size: () -> String?
     def state_memtable_size=: (String | _ToS) -> String
 

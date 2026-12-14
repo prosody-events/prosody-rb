@@ -174,5 +174,30 @@ module Prosody
     def scheduled
       raise NotImplementedError, "This method is implemented natively in Rust"
     end
+
+    # Holds a record until the attempt succeeds. A failed attempt sends
+    # nothing. {#commit} sends the held records at once.
+    #
+    # @param topic [String] The destination topic name
+    # @param key [String] The message key
+    # @param payload [Object] A JSON-serializable payload
+    # @return [void]
+    # @raise [TransientStateError, PermanentStateError] If Prosody refuses the
+    #   send
+    def send_message(topic, key, payload)
+      raise NotImplementedError, "This method is implemented natively in Rust"
+    end
+
+    # Holds an excise record until the attempt succeeds, as {#send_message}
+    # holds a record.
+    #
+    # @param topic [String] The destination topic name
+    # @param key [String] The key to excise
+    # @return [void]
+    # @raise [TransientStateError, PermanentStateError] If Prosody refuses the
+    #   excise
+    def excise(topic, key)
+      raise NotImplementedError, "This method is implemented natively in Rust"
+    end
   end
 end

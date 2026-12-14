@@ -34,6 +34,14 @@ impl AsyncCallback {
         }
     }
 
+    /// Whether the waiting side closed the queue because it stopped waiting.
+    pub fn is_closed(&self, ruby: &Ruby) -> bool {
+        self.queue
+            .get(ruby)
+            .funcall(id!(ruby, "closed?"), ())
+            .unwrap_or(false)
+    }
+
     /// Completes the callback by pushing a value to the associated Ruby queue.
     ///
     /// This consumes the callback, preventing it from being used multiple
