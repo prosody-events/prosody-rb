@@ -67,22 +67,23 @@ RSpec.describe "Prosody batches" do
       def size = 0
     end
 
-    # Each row is [label, definition, expected message], where a nil message
+    # Each row is [label, definitions, expected message], where a nil message
     # means that core accepts the definition.
     [
       ["an unknown option", Prosody.batch(flush_only, max_rows: 1), /does not know the batch option max_rows/],
       ["a zero limit", Prosody.batch(flush_only, max_messages: 0), /limit of a batch is 0/],
       ["a class without flush", Prosody.batch(Class.new), /no flush method/],
       ["max_size with a private size", Prosody.batch(private_size, max_size: 5), /max_size and no size method/],
-      ["max_size with a public size", Prosody.batch(sized, max_size: 5), nil]
-    ].each do |label, definition, expected|
+      ["max_size with a public size", Prosody.batch(sized, max_size: 5), nil],
+      ["nine definitions", Array.new(9) { Prosody.batch(flush_only) }, /batch definitions\. Give it at most 8/]
+    ].each do |label, definitions, expected|
       it "#{expected ? "rejects" : "accepts"} #{label}" do
         client = mock_client(subscribed_topics: "batch-subscribe")
         if expected
-          expect { client.subscribe(CompleteHandler.new, definition) }.to raise_error(ArgumentError, expected)
+          expect { client.subscribe(CompleteHandler.new, *definitions) }.to raise_error(ArgumentError, expected)
           expect(client.consumer_state).to eq(:configured)
         else
-          client.subscribe(CompleteHandler.new, definition)
+          client.subscribe(CompleteHandler.new, *definitions)
           expect(client.consumer_state).to eq(:running)
         end
       ensure
@@ -159,6 +160,26 @@ RSpec.describe "Prosody batches" do
       end
 
       expect(result).to match([Prosody::TransientBatchError, /inside an access of the same batch/])
+    end
+
+    it "refuses a use of the object after its block" do
+      result = handle do |context, _message|
+        kept = context.batch(rows) { |batch| batch }
+        error_of { kept.rows }
+      end
+
+      expect(result).to match([Prosody::TransientBatchError, /block of this batch ended/])
+    end
+
+    it "lets a task that outlives a batch block commit" do
+      result = handle do |context, _message|
+        block_ended = Thread::Queue.new
+        task = context.batch(rows) { Async { block_ended.pop && context.commit } }
+        block_ended << true
+        error_of { task.wait } || :committed
+      end
+
+      expect(result).to eq(:committed)
     end
 
     it "refuses a commit inside a batch block" do

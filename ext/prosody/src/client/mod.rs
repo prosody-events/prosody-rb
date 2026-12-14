@@ -26,9 +26,9 @@ use magnus::{
 };
 use opentelemetry::propagation::TextMapCompositePropagator;
 use prosody::cassandra::config::CassandraConfigurationBuilder;
-use prosody::high_level::ConsumerBuilders;
 use prosody::high_level::erased::{ErasedConsumerState, SharedHighLevelClient, new_erased};
 use prosody::high_level::mode::Mode;
+use prosody::high_level::{ConsumerBuilders, HighLevelClientError};
 use prosody::producer::ProducerConfigurationBuilder;
 use prosody::propagator::new_propagator;
 use prosody::requester::ResponseError;
@@ -297,7 +297,13 @@ impl Client {
                 },
                 Span::current(),
             )?
-            .map_err(|error| Error::new(ruby.exception_runtime_error(), error.to_string()))?;
+            .map_err(|error| {
+                let class = match error {
+                    HighLevelClientError::Batch(_) => ruby.exception_arg_error(),
+                    _ => ruby.exception_runtime_error(),
+                };
+                Error::new(class, error.to_string())
+            })?;
 
         Ok(())
     }

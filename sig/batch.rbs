@@ -40,6 +40,13 @@ module Prosody
     def self.refuse_commit!: () -> void
   end
 
+  # Stands in for the batch object inside one Context#batch block.
+  class BatchObject < BasicObject
+    def initialize: (BatchLease lease) -> void
+    def method_missing: (Symbol name, *untyped, **untyped) ?{ (*untyped) -> untyped } -> untyped
+    def respond_to_missing?: (Symbol name, bool include_private) -> bool
+  end
+
   # The native access to one batch object, for one Context#batch block.
   class BatchLease
     def object: () -> untyped

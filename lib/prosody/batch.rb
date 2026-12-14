@@ -51,8 +51,8 @@ module Prosody
   # - +abort+ releases the work of a failed attempt. A public +abort+ is
   #   necessary: Prosody never calls the private +Kernel#abort+.
   # - +size+ returns the size of the work, as an Integer. +max_size+ needs it.
-  # - +merge!(other)+ adds the work of +other+ to the receiver, as
-  #   +Hash#merge!+ does. +max_wait+ needs it.
+  # - +merge!(other)+ adds the work of +other+ to the receiver and does not
+  #   change +other+, as +Hash#merge!+ does. +max_wait+ needs it.
   #
   # @param factory [Class, #call] a class whose +new+ takes no arguments, or an
   #   object whose +call+ returns a new batch object. The factory can do I/O.
@@ -65,9 +65,6 @@ module Prosody
   #   its run
   # @return [BatchDefinition] a frozen definition
   # @raise [TypeError] if the factory is not a class and has no +call+
-  #
-  # @note +merge!+ changes only the receiver. It reads +other+ and must not
-  #   change it, as +Hash#merge!+ does not change its argument.
   #
   # @example A bulk insert
   #   class OrderRows
@@ -99,8 +96,9 @@ module Prosody
   end
 
   # Refuses the batch accesses and commits that would wait for themselves. It
-  # records the definitions whose blocks are open in the fiber storage, which
-  # a new fiber copies from its parent.
+  # records each open block in the fiber storage, which a new fiber copies
+  # from its parent. The end of a block clears its record, so a fiber that
+  # outlives the block does not see the block as open.
   #
   # @api private
   module BatchScope
@@ -110,17 +108,18 @@ module Prosody
     # raises, because its second access waits for the first one to end.
     def self.enter(definition)
       previous = Fiber[KEY]
-      open = previous || []
-      if open.any? { |held| held.equal?(definition) }
+      if Array(previous).flatten(1).any? { |held| held.equal?(definition) }
         raise TransientBatchError,
           "a batch access ran inside an access of the same batch #{definition.name}. " \
           "End each access before the next access of the same batch."
       end
 
-      Fiber[KEY] = [*open, definition].freeze
+      record = [definition]
+      Fiber[KEY] = [*previous, record].freeze
       begin
         yield
       ensure
+        record.clear
         Fiber[KEY] = previous
       end
     end
@@ -128,23 +127,39 @@ module Prosody
     # Raises if a batch block is open. A commit waits for each open block to
     # end, so a commit inside a block never ends.
     def self.refuse_commit!
-      open = Fiber[KEY]
-      return if open.nil? || open.empty?
+      held = Array(Fiber[KEY]).flatten(1).last
+      return if held.nil?
 
       raise TransientBatchError,
-        "a commit ran inside the block of batch #{open.last.name}. A commit waits for the block " \
+        "a commit ran inside the block of batch #{held.name}. A commit waits for the block " \
         "to end, so it would never end. Call commit after the block."
     end
   end
   private_constant :BatchScope
 
+  # Stands in for the batch object inside one {Context#batch} block. It sends
+  # each call to the object while the block runs. After the block, each call
+  # raises {TransientBatchError}, because Prosody flushes no work that is
+  # added after the block.
+  #
+  # @api private
+  class BatchObject < BasicObject
+    def initialize(lease)
+      @lease = lease
+    end
+
+    def method_missing(name, ...) = @lease.object.public_send(name, ...)
+
+    def respond_to_missing?(name, include_private) = @lease.object.respond_to?(name, include_private)
+  end
+  private_constant :BatchObject
+
   # Reopens the native context class to add batch access and the checkpoint.
   class Context
     # Gives the batch object of this attempt to the block, and returns the
     # value of the block. The first access in an attempt makes the object.
-    # Later accesses get the same object, until a {#commit} flushes it. Do not
-    # keep the object after the block: Prosody can flush it at any time after
-    # the block ends.
+    # Later accesses get the same object, until a {#commit} flushes it. A use
+    # of the object after the block raises {TransientBatchError}.
     #
     # @param definition [BatchDefinition] a definition that the subscription
     #   registered
@@ -161,7 +176,10 @@ module Prosody
       BatchScope.enter(definition) do
         lease = native_batch(definition)
         begin
-          yield lease.object
+          # The signature types the stand-in as the batch object.
+          # @type var object: untyped
+          object = BatchObject.new(lease)
+          yield object
         ensure
           lease.close
         end

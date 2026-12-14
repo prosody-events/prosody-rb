@@ -1,8 +1,9 @@
 //! The native lease that `Prosody::Context#batch` holds for its block.
 
+use crate::handler::ruby_error;
 use crate::util::ThreadSafeValue;
 use atomic_take::AtomicTake;
-use magnus::{Module, RModule, Ruby, Value, method};
+use magnus::{Error, Module, RModule, Ruby, Value, method};
 use prosody::batch::erased::ErasedLease;
 use std::sync::Arc;
 
@@ -26,8 +27,22 @@ impl NativeLease {
     }
 
     /// The Ruby batch object.
-    fn object(ruby: &Ruby, this: &Self) -> Value {
-        *this.object.get(ruby)
+    ///
+    /// # Errors
+    ///
+    /// Raises `Prosody::TransientBatchError` after `close`, because Prosody
+    /// flushes no work that is added after the block.
+    fn object(ruby: &Ruby, this: &Self) -> Result<Value, Error> {
+        if this.lease.is_taken() {
+            return Err(ruby_error(
+                ruby,
+                "TransientBatchError",
+                "the block of this batch ended. Prosody flushes no work that is added after the \
+                 block, so use the object only inside the block."
+                    .to_owned(),
+            ));
+        }
+        Ok(*this.object.get(ruby))
     }
 
     /// Releases the lease. A second call does nothing.
@@ -41,7 +56,7 @@ impl NativeLease {
 /// # Errors
 ///
 /// Returns a Magnus error if a definition fails.
-pub(super) fn init(ruby: &Ruby, module: RModule) -> Result<(), magnus::Error> {
+pub(super) fn init(ruby: &Ruby, module: RModule) -> Result<(), Error> {
     let class = module.define_class("BatchLease", ruby.class_object())?;
     class.define_method("object", method!(NativeLease::object, 0))?;
     class.define_method("close", method!(NativeLease::close, 0))?;
