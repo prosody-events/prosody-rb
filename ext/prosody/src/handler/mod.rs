@@ -280,14 +280,12 @@ impl FallibleHandler for RubyHandler {
     where
         C: EventContext<Payload = Self::Payload>,
     {
-        // Only process application timers; internal timers are handled by
-        // middleware
+        // Only process application timers; internal timers are handled by middleware
         if trigger.timer_type != TimerType::Application {
             return Ok(serde_json::Value::Null);
         }
 
-        // Create a new span for the on_timer operation as a child of the
-        // trigger's span
+        // Create a new span for the on_timer operation as a child of the trigger's span
         let span = info_span!(
             parent: trigger.span(),
             "on_timer",

@@ -71,7 +71,6 @@ Prosody can process the queued messages of one key as one run. It calls your han
 | Option / Environment Variable           | Description                     | Default |
 |-----------------------------------------|---------------------------------|---------|
 | `send_timeout` / `PROSODY_SEND_TIMEOUT` | Give up sending after this long | 1s      |
-| `kafka_connections_max_idle` / `PROSODY_KAFKA_CONNECTIONS_MAX_IDLE` | The producer uses the same idle limit as the consumer. See [Consumer](#consumer) | (no limit) |
 
 ## Retry
 

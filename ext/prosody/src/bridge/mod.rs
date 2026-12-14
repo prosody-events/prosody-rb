@@ -175,9 +175,6 @@ impl Bridge {
             async move {
                 let result = future.await;
                 let function = move |ruby: &Ruby| {
-                    if callback.is_closed(ruby) {
-                        return;
-                    }
                     let value = DynamicResult(AtomicTake::new(Box::new(result)));
                     if let Err(error) = callback.complete(ruby, value) {
                         error!("failed to complete Ruby callback: {error:#}");
