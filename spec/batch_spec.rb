@@ -179,6 +179,32 @@ RSpec.describe "Prosody batches" do
       expect(result).to eq(:released)
     end
 
+    # A stopped wait must free the lease that arrives for it. With GC off, a
+    # lease that only GC frees blocks the last access until the deadline.
+    it "releases a lease at once when an access that waits for it stops" do
+      result = handle do |context, _message|
+        gc_was_off = GC.disable
+        go = Queue.new
+        waiter = Async do
+          go.pop
+          context.batch(rows) { |batch| batch.rows << "stopped" }
+        end
+
+        context.batch(rows) do |batch|
+          batch.rows << "held"
+          go << true
+          Async::Task.current.yield
+          waiter.stop
+        end
+        error_of { Timeout.timeout(5) { context.batch(rows) { |batch| batch.rows << "after" } } } || :released
+      ensure
+        GC.enable unless gc_was_off
+      end
+
+      expect(result).to eq(:released)
+      expect(pop(flushes)).to eq(%w[held after])
+    end
+
     it "finds the methods of each object that a factory makes" do
       result = handle do |context, _message|
         error_of { context.batch(bare) { nil } }
