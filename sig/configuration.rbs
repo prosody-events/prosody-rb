@@ -130,7 +130,9 @@ module Prosody
     def max_run_length: () -> Integer?
     def max_run_length=: (Integer | _ToInt) -> Integer
 
-    # Maximum number of retry attempts
+    # Low-latency retries before Prosody routes the failure to the failure
+    # topic. Pipeline mode retries a transient error with no limit and does
+    # not use this value. Env: PROSODY_MAX_RETRIES. Default: 3
     def max_retries: () -> Integer?
     def max_retries=: (Integer | _ToInt) -> Integer
 
@@ -258,7 +260,9 @@ module Prosody
     def defer_failure_window: () -> Float?
     def defer_failure_window=: (Numeric) -> Float
 
-    # Maximum deferred store cache entries. Env: PROSODY_DEFER_STORE_CACHE_SIZE
+    # Capacity of each of the two defer caches of a consumer (deferred
+    # messages and deferred timers). All partitions of the consumer share them.
+    # Env: PROSODY_DEFER_STORE_CACHE_SIZE. Default: 8192
     def defer_store_cache_size: () -> Integer?
     def defer_store_cache_size=: (Integer | _ToInt) -> Integer
 

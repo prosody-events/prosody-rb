@@ -187,7 +187,9 @@ module Prosody
     # Env: PROSODY_MAX_RUN_LENGTH. Default: half of max_uncommitted.
     config_param :max_run_length, converter: ->(v) { Integer(v) }
 
-    # Maximum number of retry attempts.
+    # Low-latency retries before Prosody routes the failure to the failure
+    # topic. Pipeline mode retries a transient error with no limit and does
+    # not use this value. Env: PROSODY_MAX_RETRIES. Default: 3.
     config_param :max_retries, converter: ->(v) { Integer(v) }
 
     # Kafka consumer group ID.
@@ -296,7 +298,9 @@ module Prosody
     # Sliding window duration (in seconds) for failure rate tracking.
     config_param :defer_failure_window, converter: ->(v) { duration_converter(v) }
 
-    # Maximum deferred store cache entries per Cassandra defer store. Env: PROSODY_DEFER_STORE_CACHE_SIZE
+    # Capacity of each of the two defer caches of a consumer (deferred
+    # messages and deferred timers). All partitions of the consumer share them.
+    # Env: PROSODY_DEFER_STORE_CACHE_SIZE. Default: 8192.
     config_param :defer_store_cache_size, converter: ->(v) { Integer(v) }
 
     # Kafka message loader configuration

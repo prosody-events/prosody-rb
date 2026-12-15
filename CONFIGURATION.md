@@ -64,7 +64,7 @@ Set `subsystem` to make this client answer requests. Without it, the client cons
 
 ### Key runs
 
-Prosody can process the queued messages of one key as one run. It calls your handler once for each message, in order. It saves keyed state, flushes batch objects, and commits offsets once for the whole run. When a run fails, Prosody processes each message of the run again, alone. Your handler must accept a second call for the same message, as it must for a retry. Set `max_run_length` to 1 to turn runs off.
+Prosody can process the queued messages of one key as one run. It calls your handler once for each message, in order. It saves keyed state, flushes batch objects, and commits offsets once for the whole run. When a later message of a run fails, the messages before it still complete. Prosody saves their keyed state, sends, and offsets. Only the failed message goes through the normal retry or defer path. When the first message fails, or the run fails as a whole, Prosody processes each message again, alone. If the failed message already added work to a batch object, Prosody cannot take back only that part. It then runs the earlier messages again as a shorter run with new batch objects. So your handler must accept a second call for the same message, as it must for a retry. A `context.commit` checkpoint inside such a message can apply again. Set `max_run_length` to 1 to turn runs off.
 
 ## Producer
 
@@ -74,7 +74,7 @@ Prosody can process the queued messages of one key as one run. It calls your han
 
 ## Retry
 
-Retry backoff applies in pipeline and low-latency modes. `max_retries` controls how many retries low-latency mode performs before routing the failure to `failure_topic`. Pipeline mode uses deferral and does not use this limit.
+Retry backoff applies in pipeline and low-latency modes. `max_retries` controls how many retries low-latency mode performs before routing the failure to `failure_topic`. Pipeline mode retries a transient error with no limit and does not use `max_retries`.
 
 | Option / Environment Variable           | Description                       | Default |
 |-----------------------------------------|-----------------------------------|---------|
@@ -91,7 +91,7 @@ Retry backoff applies in pipeline and low-latency modes. `max_retries` controls 
 | `defer_max_delay` / `PROSODY_DEFER_MAX_DELAY` | Never wait longer than this                 | 24h     |
 | `defer_failure_threshold` / `PROSODY_DEFER_FAILURE_THRESHOLD` | Disable deferral when failure rate exceeds this | 0.9 |
 | `defer_failure_window` / `PROSODY_DEFER_FAILURE_WINDOW` | Measure failure rate over this time window | 5m     |
-| `defer_store_cache_size` / `PROSODY_DEFER_STORE_CACHE_SIZE` | Maximum deferred store cache entries per Cassandra defer store | 8192 |
+| `defer_store_cache_size` / `PROSODY_DEFER_STORE_CACHE_SIZE` | Capacity of each of the two defer caches of a consumer (deferred messages and deferred timers). All partitions of the consumer share them | 8192 |
 
 ## Kafka Message Loader (All Modes)
 

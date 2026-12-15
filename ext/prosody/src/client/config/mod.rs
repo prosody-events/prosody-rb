@@ -109,7 +109,8 @@ pub struct NativeConfiguration {
     /// Base delay for retry operations (in seconds)
     retry_base: Option<f64>,
 
-    /// Maximum number of retry attempts
+    /// Low-latency retries before routing to the failure topic. Pipeline mode
+    /// retries a transient error with no limit.
     max_retries: Option<u32>,
 
     /// Maximum delay between retries (in seconds)
@@ -195,8 +196,8 @@ pub struct NativeConfiguration {
     /// Maximum messages retained by the shared Kafka loader.
     loader_cache_size: Option<u32>,
 
-    /// Maximum number of deferred store entries kept in the write-through cache
-    /// per Cassandra defer store.
+    /// Capacity of each of the two defer caches of a consumer (deferred
+    /// messages and deferred timers), shared by all its partitions.
     defer_store_cache_size: Option<u32>,
 
     /// Timeout for Kafka loader seek operations (in seconds).
