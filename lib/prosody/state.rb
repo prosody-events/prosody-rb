@@ -174,7 +174,11 @@ module Prosody
       #
       # @return [Symbol] +:applied+ when buffered operations were written, or
       #   +:no_op+ when nothing was buffered
-      def commit = @native.commit
+      # @raise [TransientBatchError] inside a {Context#batch} block
+      def commit
+        BatchScope.refuse_commit!
+        @native.commit
+      end
 
       # Discards the buffered uncommitted operations.
       #

@@ -790,7 +790,7 @@ A batch object can have these methods:
 
 Prosody calls each method in a fiber of the handler's task processor, as it calls handlers. `flush` and `pre_flush` get `Async::Stop` when Prosody cancels them. A method that raises a `Prosody::PermanentError` fails the attempt permanently. Any other error is transient.
 
-`context.batch` returns the value of its block. A use of the object after the block raises `Prosody::TransientBatchError`, because Prosody flushes no work that is added after the block. A second access of the same batch inside its own block, or a `context.commit` inside a block, raises `Prosody::TransientBatchError`, because it would wait for itself.
+`context.batch` returns the value of its block. A call on the yielded object after the block raises `Prosody::TransientBatchError`, because Prosody flushes no work that is added after the block. A second access of the same batch inside its own block, or a commit of the context or of a keyed-state handle inside a block, raises `Prosody::TransientBatchError`, because it would wait for itself.
 
 ### Held sends and checkpoints
 

@@ -7,7 +7,7 @@ module Prosody
 
   # An error of a batch object or a batch access that a retry can fix. Prosody
   # raises it when it refuses an access, for example a second access of a batch
-  # inside its own block, or a {Context#commit} inside a batch block.
+  # inside its own block, or a commit inside a batch block.
   class TransientBatchError < TransientError; end
 
   # A frozen batch definition. Make one with {Prosody.batch}, give it to
@@ -140,7 +140,8 @@ module Prosody
   # Stands in for the batch object inside one {Context#batch} block. It sends
   # each call to the object while the block runs. After the block, each call
   # raises {TransientBatchError}, because Prosody flushes no work that is
-  # added after the block.
+  # added after the block. The guard covers only calls on the stand-in, not
+  # an object that a call returns.
   #
   # @api private
   class BatchObject < BasicObject
@@ -158,8 +159,8 @@ module Prosody
   class Context
     # Gives the batch object of this attempt to the block, and returns the
     # value of the block. The first access in an attempt makes the object.
-    # Later accesses get the same object, until a {#commit} flushes it. A use
-    # of the object after the block raises {TransientBatchError}.
+    # Later accesses get the same object, until a {#commit} flushes it. A call
+    # on the yielded object after the block raises {TransientBatchError}.
     #
     # @param definition [BatchDefinition] a definition that the subscription
     #   registered

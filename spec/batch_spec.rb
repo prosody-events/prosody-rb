@@ -100,6 +100,7 @@ RSpec.describe "Prosody batches" do
     let(:flushes) { Queue.new }
     let(:rows) { Prosody.batch(rows_class(flushes)) }
     let(:bare) { Prosody.batch(-> { Object.new }) }
+    let(:counts) { Prosody.value("counts") }
 
     # Pushes the value of the step for each message on `topic`, and pushes
     # the payload of each audit message.
@@ -129,7 +130,7 @@ RSpec.describe "Prosody batches" do
     # Subscribes a handler that runs `step` and sends one message to `topic`.
     # It returns the value that `step` gave.
     def handle(&step)
-      @client = mock_client(subscribed_topics: [topic, audit_topic])
+      @client = mock_client(subscribed_topics: [topic, audit_topic], state_collections: [counts])
       @client.subscribe(handler_class.new(results, audits, audit_topic, &step), rows, bare)
       @client.send_message(topic, "key", {"id" => SecureRandom.hex(8)})
       pop(results)
@@ -182,12 +183,12 @@ RSpec.describe "Prosody batches" do
       expect(result).to eq(:committed)
     end
 
-    it "refuses a commit inside a batch block" do
+    it "refuses a commit of the context or of a keyed-state handle inside a batch block" do
       result = handle do |context, _message|
-        error_of { context.batch(rows) { context.commit } }
+        [context, context.state(counts)].map { |owner| error_of { context.batch(rows) { owner.commit } } }
       end
 
-      expect(result).to match([Prosody::TransientBatchError, /commit ran inside the block/])
+      expect(result).to all(match([Prosody::TransientBatchError, /commit ran inside the block/]))
     end
 
     it "releases the access when the block raises" do
