@@ -175,9 +175,11 @@ impl Bridge {
             async move {
                 let result = future.await;
                 let function = move |ruby: &Ruby| {
-                    let value = DynamicResult(AtomicTake::new(Box::new(result)));
+                    let value = ruby.obj_wrap(DynamicResult(AtomicTake::new(Box::new(result))));
+                    // A push fails only when a stopped wait closed the queue.
                     if let Err(error) = callback.complete(ruby, value) {
-                        error!("failed to complete Ruby callback: {error:#}");
+                        debug!("dropping the result of a stopped wait: {error:#}");
+                        drop(value.0.take());
                     }
                 };
 
@@ -274,7 +276,7 @@ fn poll(rx: &Receiver<RubyFunction>, ruby: &Ruby) -> Result<(), BridgeError> {
 }
 
 /// Closes the queue of a wait that raised, and drops a result that already
-/// arrived. A result that arrives later sees the closed queue and drops.
+/// arrived. A result that arrives later fails to push and drops.
 fn abandon(ruby: &Ruby, queue: Value) {
     let drained = queue
         .funcall::<_, _, Value>(id!(ruby, "close"), ())

@@ -35,8 +35,6 @@ impl AsyncCallback {
     }
 
     /// Completes the callback by pushing a value to the associated Ruby queue.
-    /// When the waiting side closed the queue because it stopped waiting, the
-    /// value drops at once.
     ///
     /// This consumes the callback, preventing it from being used multiple
     /// times.
@@ -54,11 +52,8 @@ impl AsyncCallback {
     where
         V: IntoValue,
     {
-        let queue = self.queue.get(ruby);
-        if queue.funcall(id!(ruby, "closed?"), ())? {
-            return Ok(());
-        }
-        queue
+        self.queue
+            .get(ruby)
             .funcall(id!(ruby, "push"), (value.into_value_with(ruby),))
             .map(|_: Value| ())
     }
