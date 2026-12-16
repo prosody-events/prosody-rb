@@ -20,6 +20,7 @@ use crate::{ROOT_MOD, id};
 use magnus::value::ReprValue;
 use magnus::{Error, RClass, RHash, Ruby, Value};
 use object::{RubyFactory, Runner, class_methods};
+use prosody::batch::BatchAccessError;
 use prosody::batch::erased::{ErasedBatchError, ErasedDefinition, ErasedHandle};
 use prosody::consumer::event_context::ErasedCategory;
 use std::sync::Arc;
@@ -46,27 +47,28 @@ impl Registered {
             .collect()
     }
 
-    /// The handle of `definition`, by object identity, or `None` when the
-    /// subscription did not register it.
+    /// The handle of `definition`, by object identity.
     ///
     /// # Errors
     ///
-    /// Returns the Ruby error of `equal?`.
+    /// Raises a batch error when the subscription did not register
+    /// `definition`, or the Ruby error of `equal?`.
     pub(crate) fn find(
         ruby: &Ruby,
         registered: &[Self],
         definition: Value,
-    ) -> Result<Option<ErasedHandle>, Error> {
+    ) -> Result<ErasedHandle, Error> {
         for entry in registered {
             let same: bool = entry
                 .definition
                 .get(ruby)
                 .funcall(id!(ruby, "equal?"), (definition,))?;
             if same {
-                return Ok(Some(entry.handle.clone()));
+                return Ok(entry.handle.clone());
             }
         }
-        Ok(None)
+        let unregistered = ErasedBatchError::Access(BatchAccessError::Unregistered);
+        Err(batch_error(ruby, &unregistered))
     }
 }
 

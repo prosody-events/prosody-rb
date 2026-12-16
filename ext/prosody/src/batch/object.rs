@@ -2,7 +2,8 @@
 //!
 //! Each call into Ruby runs as one task of the handler's `AsyncTaskProcessor`,
 //! as a handler call does. Rust holds each Ruby object only through a
-//! [`ThreadSafeValue`].
+//! [`ThreadSafeValue`]. The core traits `DynFactory` and `DynBatch` fix the
+//! `dyn` types in these signatures.
 
 use crate::bridge::Bridge;
 use crate::handler::RubyHandlerError;
@@ -10,7 +11,7 @@ use crate::id;
 use crate::scheduler::Scheduler;
 use crate::scheduler::result::ProcessingError;
 use crate::util::ThreadSafeValue;
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, ready};
 use futures::pin_mut;
 use magnus::value::ReprValue;
 use magnus::{Error, RClass, Ruby, TryConvert, Value};
@@ -190,6 +191,18 @@ impl DynFactory for RubyFactory {
 }
 
 impl RubyBatch {
+    /// The Ruby batch object behind `batch`. Core gives a binding only the
+    /// objects of its own factories, so the error does not occur.
+    pub(crate) fn of(batch: &dyn DynBatch) -> Result<&Self, ErasedBatchError> {
+        let batch: &dyn Any = batch;
+        batch
+            .downcast_ref()
+            .ok_or_else(|| ErasedBatchError::Method {
+                category: ErasedCategory::Transient,
+                source: Box::new(ForeignObject),
+            })
+    }
+
     /// The Ruby object.
     pub(crate) fn object(&self) -> &Arc<ThreadSafeValue> {
         &self.object
@@ -233,11 +246,10 @@ impl DynBatch for RubyBatch {
     }
 
     fn merge<'a>(&'a self, other: &'a dyn DynBatch) -> BoxFuture<'a, Result<(), ErasedBatchError>> {
-        let other: &dyn Any = other;
-        let Some(other) = other.downcast_ref::<Self>() else {
-            return Box::pin(async { Err(foreign_error()) });
+        let other = match Self::of(other) {
+            Ok(other) => Some(Arc::clone(&other.object)),
+            Err(error) => return Box::pin(ready(Err(error))),
         };
-        let other = Some(Arc::clone(&other.object));
         Box::pin(self.runner.call(&self.object, "merge!", None, other))
     }
 
@@ -296,16 +308,7 @@ fn method_error(error: RubyHandlerError) -> ErasedBatchError {
     }
 }
 
-/// The error of a merge with an object that another client made. Core merges
-/// only objects of one definition, so it does not occur.
-fn foreign_error() -> ErasedBatchError {
-    ErasedBatchError::Method {
-        category: ErasedCategory::Transient,
-        source: Box::new(ForeignObject),
-    }
-}
-
-/// A merge got an object that is not a Ruby batch object.
+/// Core gave an object that is not a Ruby batch object.
 #[derive(Debug, Error)]
-#[error("a batch merge got an object that is not a Ruby batch object")]
+#[error("Prosody gave an object that is not a Ruby batch object")]
 struct ForeignObject;

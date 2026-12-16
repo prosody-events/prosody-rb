@@ -11,10 +11,7 @@ use crate::id;
 use crate::tracing_util::extract_opentelemetry_context;
 use magnus::{Error, Module, RClass, RString, Ruby, Value, method};
 use opentelemetry::trace::FutureExt;
-use prosody::batch::BatchAccessError;
-use prosody::batch::erased::ErasedBatchError;
 use serde_magnus::deserialize;
-use std::any::Any;
 use std::sync::Arc;
 use tracing::Span;
 
@@ -26,9 +23,7 @@ use tracing::Span;
 /// Raises a batch error if the subscription did not register `definition`,
 /// if core refuses the access, or if the factory fails.
 fn batch(ruby: &Ruby, this: &Context, definition: Value) -> Result<NativeLease, Error> {
-    let unregistered = ErasedBatchError::Access(BatchAccessError::Unregistered);
-    let handle = Registered::find(ruby, &this.batches, definition)?
-        .ok_or_else(|| batch_error(ruby, &unregistered))?;
+    let handle = Registered::find(ruby, &this.batches, definition)?;
 
     let inner = this.inner.clone();
     let context = extract_opentelemetry_context(ruby, &this.propagator)?;
@@ -41,11 +36,9 @@ fn batch(ruby: &Ruby, this: &Context, definition: Value) -> Result<NativeLease, 
         )?
         .map_err(|error| batch_error(ruby, &error))?;
 
-    let object: &dyn Any = lease.object();
-    let object = object
-        .downcast_ref::<RubyBatch>()
+    let object = RubyBatch::of(lease.object())
         .map(|batch| Arc::clone(batch.object()))
-        .ok_or_else(|| batch_error(ruby, &unregistered))?;
+        .map_err(|error| batch_error(ruby, &error))?;
     Ok(NativeLease::new(lease, object))
 }
 
