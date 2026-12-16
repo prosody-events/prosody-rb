@@ -87,7 +87,7 @@ RSpec.describe Prosody::Client, integration: true do
     # only when the binding passes it to the consumer.
     {
       statistics_interval: 0, partition_prefetch: "1 B", fetch_max_bytes: "1 B", fetch_wait: 0,
-      max_run_length: 513
+      max_run_length: 513, max_uncommitted: 100_000
     }.each do |option, value|
       it "passes #{option} to the consumer" do
         client = mock_client(option => value, :subscribed_topics => "consumer")
@@ -97,10 +97,6 @@ RSpec.describe Prosody::Client, integration: true do
 
     it "passes kafka_connections_max_idle to the producer" do
       expect { mock_client(kafka_connections_max_idle: 1) }.to raise_error(RuntimeError, /connections_max_idle/)
-    end
-
-    it "accepts a max_uncommitted above 65535" do
-      expect(mock_client(max_uncommitted: 100_000)).to be_a(Prosody::Client)
     end
   end
 end
