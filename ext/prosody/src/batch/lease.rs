@@ -11,7 +11,8 @@ use std::sync::Arc;
 ///
 /// Core holds the object's access lock while the lease lives. A second access
 /// of the same definition, a commit, and the end of the attempt wait for it.
-/// `Context#batch` closes the lease when its block ends.
+/// `Context#batch` closes the lease when its block ends. `object` is a copy
+/// of the lease's object, because `AtomicTake` lends no borrow of the lease.
 #[magnus::wrap(class = "Prosody::BatchLease")]
 pub(crate) struct NativeLease {
     lease: AtomicTake<ErasedLease>,

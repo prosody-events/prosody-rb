@@ -47,7 +47,8 @@ impl Registered {
             .collect()
     }
 
-    /// The handle of `definition`, by object identity.
+    /// The handle of `definition`, by object identity. It calls `equal?`,
+    /// because magnus has no identity check without its `rb-sys` feature.
     ///
     /// # Errors
     ///
