@@ -3,7 +3,7 @@
 require "spec_helper"
 
 # Mock-mode coverage for batch definitions, subscription checks, the Ruby
-# scope rules, held sends, and the checkpoint. No example needs a broker.
+# scope rules, held sends, and the commit. No example needs a broker.
 RSpec.describe "Prosody batches" do
   # A batch class whose objects record each flush in `calls`.
   def rows_class(calls)

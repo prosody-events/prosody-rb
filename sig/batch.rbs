@@ -62,13 +62,14 @@ module Prosody
     # value of the block.
     def batch: [T, R] (BatchDefinition[T] definition) { (T object) -> R } -> R
 
-    # Holds a record until the attempt succeeds.
+    # Holds a record until the next commit or the end of the attempt.
     def send_message: (String topic, String key, json_value payload) -> void
 
-    # Holds an excise record until the attempt succeeds.
+    # Holds an excise record until the next commit or the end of the attempt.
     def excise: (String topic, String key) -> void
 
-    # Flushes the held records, the batch objects, and the keyed state so far.
+    # Sends the held records, flushes the batch objects, and saves the keyed
+    # state of the attempt so far.
     def commit: () -> void
 
     private

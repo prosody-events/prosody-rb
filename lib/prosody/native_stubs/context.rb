@@ -175,8 +175,8 @@ module Prosody
       raise NotImplementedError, "This method is implemented natively in Rust"
     end
 
-    # Holds a record until the attempt succeeds. A failed attempt sends
-    # nothing. {#commit} sends the held records at once.
+    # Holds a record until the next {#commit} or the end of the attempt. A
+    # failed handler call drops the records that Prosody still holds.
     #
     # @param topic [String] The destination topic name
     # @param key [String] The message key
@@ -188,8 +188,8 @@ module Prosody
       raise NotImplementedError, "This method is implemented natively in Rust"
     end
 
-    # Holds an excise record until the attempt succeeds, as {#send_message}
-    # holds a record.
+    # Holds an excise record until the next {#commit} or the end of the
+    # attempt, as {#send_message} holds a record.
     #
     # @param topic [String] The destination topic name
     # @param key [String] The key to excise

@@ -32,9 +32,11 @@ module Prosody
   end
 
   # Defines a batch: an object that collects the writes of a handler to
-  # another system, such as rows for one multi-row insert. Prosody makes one
-  # object for each key and attempt, shares it across the calls of a key run,
-  # and flushes it once at the end of the attempt.
+  # another system, such as rows for one multi-row insert. The factory makes
+  # an object at the first access in an attempt, and the calls of a key run
+  # share it. Prosody flushes each object once in an attempt that succeeds:
+  # after the handler calls, or earlier at a {Context#commit}. A group flush
+  # makes a new object from the factory.
   #
   # The object must have +flush+. It can also have +pre_flush+, +post_flush+,
   # +abort+, +size+, and +merge!+. Prosody calls each method in a fiber of the
@@ -46,10 +48,13 @@ module Prosody
   # - +flush+ makes the work durable. A retry can flush the same work again,
   #   so make it idempotent.
   # - +pre_flush+ makes the work ready for a second phase. +flush+ then runs
-  #   only after the keyed state and every other pre-flush succeed.
-  # - +post_flush+ runs after Prosody commits the source.
-  # - +abort+ releases the work of a failed attempt. A public +abort+ is
-  #   necessary: Prosody never calls the private +Kernel#abort+.
+  #   only after every first-phase step succeeds: the keyed-state changes,
+  #   each other +pre_flush+ and +flush+, and the held records.
+  # - +post_flush+ runs after Prosody saves the keyed state and marks the
+  #   message done, for each object that flushed.
+  # - +abort+ releases the work of a failed attempt, for an object whose flush
+  #   did not succeed. A public +abort+ is necessary: Prosody never calls the
+  #   private +Kernel#abort+.
   # - +size+ returns the size of the work, as an Integer. +max_size+ needs it.
   # - +merge!(other)+ adds the work of +other+ to the receiver and does not
   #   change +other+, as +Hash#merge!+ does. +max_wait+ needs it.
@@ -155,7 +160,7 @@ module Prosody
   end
   private_constant :BatchObject
 
-  # Reopens the native context class to add batch access and the checkpoint.
+  # Reopens the native context class to add batch access and the commit.
   class Context
     # Gives the batch object of this attempt to the block, and returns the
     # value of the block. The first access in an attempt makes the object.
@@ -187,14 +192,15 @@ module Prosody
       end
     end
 
-    # Saves the attempt so far. It flushes the held sends, the held excises,
-    # and each batch object, and it makes the keyed state durable. In a key
-    # run, it also completes the earlier messages, so a later failure does not
+    # Sends the held records, flushes the batch objects, and saves the keyed
+    # state of the attempt so far. A later failure does not undo it: a retry
+    # runs the handler again from the start on the saved state. In a key run,
+    # it also completes the earlier messages, so a later failure does not
     # process them again. The next {#batch} access makes a new object.
     #
     # @return [void]
     # @raise [TransientBatchError] inside a {#batch} block
-    # @raise [TransientStateError, PermanentStateError] if the checkpoint fails
+    # @raise [TransientStateError, PermanentStateError] if the commit fails
     def commit
       BatchScope.refuse_commit!
       native_commit

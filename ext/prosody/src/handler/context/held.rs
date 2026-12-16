@@ -1,8 +1,9 @@
-//! Batch access, held sends, and the checkpoint of `Prosody::Context`.
+//! Batch access, held sends, and the commit of `Prosody::Context`.
 //!
 //! A held send or excise waits in Prosody until the next commit or the end of
-//! the attempt, so a failed attempt sends nothing. `lib/prosody/batch.rb`
-//! wraps the native batch access and commit in the Ruby scope rules.
+//! the attempt. A failed handler call drops the records that Prosody still
+//! holds. `lib/prosody/batch.rb` wraps the native batch access and commit in
+//! the Ruby scope rules.
 
 use super::Context;
 use crate::batch::{NativeLease, Registered, RubyBatch, batch_error};
@@ -76,11 +77,11 @@ fn excise(ruby: &Ruby, this: &Context, topic: RString, key: RString) -> Result<(
         .map_err(|error| state_error(ruby, &error))
 }
 
-/// Saves the attempt so far. The fiber yields while core flushes.
+/// Commits the attempt so far. The fiber yields while core flushes.
 ///
 /// # Errors
 ///
-/// Raises a state error if the checkpoint fails.
+/// Raises a state error if the commit fails.
 fn commit(ruby: &Ruby, this: &Context) -> Result<(), Error> {
     let inner = this.inner.clone();
     run_state(ruby, &this.bridge, &this.propagator, async move {

@@ -4,7 +4,7 @@
 //! `MessageContext`, allowing Ruby code to interact with message context
 //! information from Kafka messages and schedule timer events.
 //! The `vending` submodule owns the keyed-state vend methods, and the `held`
-//! submodule owns batch access, held sends, and the checkpoint.
+//! submodule owns batch access, held sends, and the commit.
 
 use crate::batch::Registered;
 use crate::bridge::Bridge;

@@ -41,7 +41,7 @@ Set `subsystem` to make this client answer requests. Without it, the client cons
 |-----------------------------------------|------------------------------------------------------|------------------------|
 | `max_concurrency` / `PROSODY_MAX_CONCURRENCY` | Max messages being processed simultaneously     | 32                     |
 | `max_uncommitted` / `PROSODY_MAX_UNCOMMITTED` | Max decoded messages in flight across all partitions; at the limit, partitions stop reading. At most 1,024. A set value must be at least two times a set `max_run_length` | The largest of 64, two times `max_concurrency`, and two times `max_run_length` |
-| `max_run_length` / `PROSODY_MAX_RUN_LENGTH` | Max queued messages of one key that Prosody processes as one run, from 1 to 512. The value 1 turns runs off. See [Key runs](#key-runs) | Half of `max_uncommitted` (32 with the defaults) |
+| `max_run_length` / `PROSODY_MAX_RUN_LENGTH` | Max queued messages of one key that Prosody processes as one run, from 1 to 512. The value 1 turns runs off. See [Key runs](README.md#key-runs) | Half of `max_uncommitted` (32 with the defaults) |
 | `timeout` / `PROSODY_TIMEOUT`           | Cancel handler if it runs longer than this. It must be below `stall_threshold` | 80% of stall threshold |
 | `commit_interval` / `PROSODY_COMMIT_INTERVAL` | How often to save progress to Kafka | 1s |
 | `poll_interval` / `PROSODY_POLL_INTERVAL` | How often to fetch new messages from Kafka         | 100ms                  |
@@ -61,10 +61,6 @@ Set `subsystem` to make this client answer requests. Without it, the client cons
 | `slab_size` / `PROSODY_SLAB_SIZE`       | Timer storage granularity (rarely needs changing)    | 1h                     |
 | `message_spans` / `PROSODY_MESSAGE_SPANS` | Span linking for message execution: `child` (child-of) or `follows_from` | `child` |
 | `timer_spans` / `PROSODY_TIMER_SPANS`   | Span linking for timer execution: `child` (child-of) or `follows_from`   | `follows_from` |
-
-### Key runs
-
-Prosody can process the queued messages of one key as one run. It calls your handler once for each message, in order. It saves keyed state, flushes batch objects, and commits offsets once for the whole run. When a later message of a run fails, the messages before it still complete. Prosody saves their keyed state, sends, and offsets. Only the failed message goes through the normal retry or defer path. When the first message fails, or the run fails as a whole, Prosody processes each message again, alone. If the failed message already added work to a batch object, Prosody cannot take back only that part. It then runs the earlier messages again as a shorter run with new batch objects. So your handler must accept a second call for the same message, as it must for a retry. A `context.commit` checkpoint inside such a message can apply again. Set `max_run_length` to 1 to turn runs off.
 
 ## Producer
 
