@@ -45,5 +45,6 @@ end
 # subclasses the error hierarchy, so every native class and base error must
 # already exist.
 require_relative "prosody/state"
+require_relative "prosody/batch"
 require_relative "prosody/request"
 require_relative "prosody/client"

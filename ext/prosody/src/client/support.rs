@@ -52,7 +52,7 @@ pub fn init(ruby: &Ruby) -> Result<(), Error> {
         id!(ruby, "native_request_excise"),
         method!(request::request_excise, 1),
     )?;
-    class.define_method(id!(ruby, "subscribe"), method!(Client::subscribe, 1))?;
+    class.define_method(id!(ruby, "subscribe"), method!(Client::subscribe, -1))?;
     class.define_method(
         id!(ruby, "assigned_partition_count"),
         method!(Client::assigned_partition_count, 0),

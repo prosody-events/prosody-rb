@@ -14,7 +14,7 @@ use crate::bridge::Bridge;
 use crate::client::config::NativeConfiguration;
 use crate::handler::RubyHandler;
 use crate::tracing_util::extract_opentelemetry_context;
-use crate::util::{ForkGuard, ensure_runtime_context};
+use crate::util::{ForkGuard, ThreadSafeValue, ensure_runtime_context};
 use crate::{BRIDGE, ROOT_MOD, id};
 use educe::Educe;
 use futures::FutureExt;
@@ -26,9 +26,9 @@ use magnus::{
 };
 use opentelemetry::propagation::TextMapCompositePropagator;
 use prosody::cassandra::config::CassandraConfigurationBuilder;
-use prosody::high_level::ConsumerBuilders;
 use prosody::high_level::erased::{ErasedConsumerState, SharedHighLevelClient, new_erased};
 use prosody::high_level::mode::Mode;
+use prosody::high_level::{ConsumerBuilders, HighLevelClientError};
 use prosody::producer::ProducerConfigurationBuilder;
 use prosody::propagator::new_propagator;
 use prosody::requester::ResponseError;
@@ -259,25 +259,51 @@ impl Client {
             .map_err(|error| Error::new(ruby.exception_runtime_error(), format!("{error:#}")))
     }
 
-    /// Subscribes with a complete Ruby event handler.
+    /// Subscribes with a complete Ruby event handler and the batch
+    /// definitions that its handler methods use. Ruby calls it as
+    /// `subscribe(handler, *batches)`.
     ///
     /// # Errors
     ///
-    /// Returns an error if the handler is incomplete or subscription fails.
-    fn subscribe(ruby: &Ruby, this: &Self, handler: Value) -> Result<(), Error> {
+    /// Returns an error if the handler is incomplete, a batch definition is
+    /// invalid, or subscription fails.
+    fn subscribe(ruby: &Ruby, this: &Self, args: &[Value]) -> Result<(), Error> {
         this.fork.check(ruby)?;
+        let Some((&handler, batches)) = args.split_first() else {
+            return Err(Error::new(
+                ruby.exception_arg_error(),
+                "subscribe needs a handler",
+            ));
+        };
         validate_handler(ruby, handler)?;
         let _guard = ensure_runtime_context(ruby);
         let wrapper = RubyHandler::new(this.bridge.clone(), ruby, handler)?;
+        let definitions = wrapper.batch_definitions(ruby, batches)?;
+        let keys: Vec<ThreadSafeValue> = batches
+            .iter()
+            .map(|batch| ThreadSafeValue::new(*batch, this.bridge.clone()))
+            .collect();
         let inner = this.inner.clone();
 
         this.bridge
             .wait_for(
                 ruby,
-                async move { inner.subscribe(wrapper).await },
+                async move {
+                    inner
+                        .subscribe_with(definitions, move |handles| {
+                            wrapper.with_batches(keys, handles)
+                        })
+                        .await
+                },
                 Span::current(),
             )?
-            .map_err(|error| Error::new(ruby.exception_runtime_error(), error.to_string()))?;
+            .map_err(|error| {
+                let class = match error {
+                    HighLevelClientError::Batch(_) => ruby.exception_arg_error(),
+                    _ => ruby.exception_runtime_error(),
+                };
+                Error::new(class, error.to_string())
+            })?;
 
         Ok(())
     }

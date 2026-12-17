@@ -7,6 +7,7 @@ use prosody::cassandra::config::CassandraConfigurationBuilder;
 use prosody::consumer::ConsumerConfigurationBuilder;
 use prosody::producer::ProducerConfigurationBuilder;
 use prosody::telemetry::emitter::TelemetryEmitterConfiguration;
+use std::time::Duration;
 
 impl<'a> TryFrom<&'a NativeConfiguration> for ProducerConfigurationBuilder {
     type Error = String;
@@ -23,8 +24,8 @@ impl<'a> TryFrom<&'a NativeConfiguration> for ProducerConfigurationBuilder {
             builder.send_timeout(seconds("send_timeout", *send_timeout)?);
         }
 
-        if let Some(idempotence_cache_size) = &config.idempotence_cache_size {
-            builder.idempotence_cache_size(*idempotence_cache_size as usize);
+        if let Some(idle) = connections_max_idle(config)? {
+            builder.connections_max_idle(Some(idle));
         }
 
         if let Some(source_system) = &config.source_system {
@@ -56,6 +57,10 @@ impl<'a> TryFrom<&'a NativeConfiguration> for ConsumerConfigurationBuilder {
 
         if let Some(rack) = &config.kafka_rack {
             builder.rack(rack.clone());
+        }
+
+        if let Some(idle) = connections_max_idle(config)? {
+            builder.connections_max_idle(Some(idle));
         }
 
         if let Some(subscribed_topics) = &config.subscribed_topics {
@@ -183,4 +188,13 @@ impl<'a> TryFrom<&'a NativeConfiguration> for TelemetryEmitterConfiguration {
 
         builder.build().map_err(|e| e.to_string())
     }
+}
+
+/// Reads `kafka_connections_max_idle`, which the producer and the consumer
+/// share.
+fn connections_max_idle(config: &NativeConfiguration) -> Result<Option<Duration>, String> {
+    config
+        .kafka_connections_max_idle
+        .map(|idle| seconds("kafka_connections_max_idle", idle))
+        .transpose()
 }

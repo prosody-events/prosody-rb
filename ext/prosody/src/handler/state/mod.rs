@@ -35,7 +35,7 @@ use tracing::Span;
 ///
 /// A failed class lookup returns the lookup error in place of the state
 /// error.
-fn ruby_error(ruby: &Ruby, class: &str, message: String) -> Error {
+pub(crate) fn ruby_error(ruby: &Ruby, class: &str, message: String) -> Error {
     match ruby
         .get_inner(&ROOT_MOD)
         .const_get::<_, ExceptionClass>(class)

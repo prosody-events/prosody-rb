@@ -1,0 +1,80 @@
+module Prosody
+  # A batch error that another attempt cannot resolve.
+  class PermanentBatchError < PermanentError
+  end
+
+  # A batch error that Prosody can retry, such as a refused access.
+  class TransientBatchError < TransientError
+  end
+
+  # A class whose new takes no arguments and makes a batch object.
+  interface _BatchClass[T]
+    def new: () -> T
+  end
+
+  # An object whose call makes a batch object, such as a lambda.
+  interface _BatchFactory[T]
+    def call: () -> T
+  end
+
+  # A frozen batch definition from Prosody.batch.
+  class BatchDefinition[T = untyped]
+    attr_reader factory: _BatchClass[T] | _BatchFactory[T]
+    attr_reader name: String
+    attr_reader options: Hash[String, untyped]
+
+    private
+
+    def initialize: (_BatchClass[T] | _BatchFactory[T] factory, String name, Hash[String, untyped] options) -> void
+  end
+
+  # Defines a batch from a class or a factory. The object must have flush. It
+  # can also have pre_flush, post_flush, abort, size, and merge!.
+  def self.batch: [T] (_BatchClass[T] | _BatchFactory[T] factory, ?max_wait: Numeric?, ?max_size: Integer?, ?max_messages: Integer?) -> BatchDefinition[T]
+
+  # Refuses the batch accesses and commits that would wait for themselves.
+  module BatchScope
+    KEY: Symbol
+
+    def self.enter: [R] (BatchDefinition[untyped] definition) { () -> R } -> R
+    def self.refuse_commit!: () -> void
+  end
+
+  # Stands in for the batch object inside one Context#batch block.
+  class BatchObject < BasicObject
+    def initialize: (BatchLease lease) -> void
+    def method_missing: (Symbol name, *untyped, **untyped) ?{ (*untyped) -> untyped } -> untyped
+    def respond_to_missing?: (Symbol name, bool include_private) -> bool
+  end
+
+  # The native access to one batch object, for one Context#batch block.
+  class BatchLease
+    def object: () -> untyped
+    def close: () -> void
+
+    private
+
+    def initialize: () -> void
+  end
+
+  class Context
+    # Gives the batch object of this attempt to the block, and returns the
+    # value of the block.
+    def batch: [T, R] (BatchDefinition[T] definition) { (T object) -> R } -> R
+
+    # Holds a record until the next commit or the end of the attempt.
+    def send_message: (String topic, String key, json_value payload) -> void
+
+    # Holds an excise record until the next commit or the end of the attempt.
+    def excise: (String topic, String key) -> void
+
+    # Sends the held records, flushes the batch objects, and saves the keyed
+    # state of the attempt so far.
+    def commit: () -> void
+
+    private
+
+    def native_batch: (BatchDefinition[untyped] definition) -> BatchLease
+    def native_commit: () -> void
+  end
+end

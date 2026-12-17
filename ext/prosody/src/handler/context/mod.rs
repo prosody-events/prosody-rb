@@ -3,8 +3,10 @@
 //! This module provides a Ruby-compatible wrapper around the Prosody library's
 //! `MessageContext`, allowing Ruby code to interact with message context
 //! information from Kafka messages and schedule timer events.
-//! The `vending` submodule owns the keyed-state vend methods.
+//! The `vending` submodule owns the keyed-state vend methods, and the `held`
+//! submodule owns batch access, held sends, and the commit.
 
+use crate::batch::Registered;
 use crate::bridge::Bridge;
 use crate::tracing_util::extract_opentelemetry_context;
 use crate::{ROOT_MOD, id};
@@ -20,6 +22,7 @@ use std::sync::Arc;
 use tracing::{Span, debug, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
+mod held;
 mod vending;
 
 /// Nanosecond threshold for rounding Ruby Time objects to the nearest second.
@@ -50,6 +53,10 @@ pub struct Context {
     #[educe(Debug(ignore))]
     propagator: Arc<TextMapCompositePropagator>,
 
+    /// The batches that the subscription registered
+    #[educe(Debug(ignore))]
+    batches: Arc<[Registered]>,
+
     /// Whether this dispatch is a normal delivery or a retry after a failure.
     demand: DemandType,
 }
@@ -62,17 +69,20 @@ impl Context {
     /// * `inner` - The Prosody event context to wrap
     /// * `bridge` - The bridge for handling async operations
     /// * `propagator` - Shared OpenTelemetry propagator for distributed tracing
+    /// * `batches` - The batches that the subscription registered
     /// * `demand` - The demand this dispatch serves
     pub fn new(
         inner: BoxEventContext<serde_json::Value>,
         bridge: Bridge,
         propagator: Arc<TextMapCompositePropagator>,
+        batches: Arc<[Registered]>,
         demand: DemandType,
     ) -> Self {
         Self {
             inner,
             bridge,
             propagator,
+            batches,
             demand,
         }
     }
@@ -387,6 +397,7 @@ pub fn init(ruby: &Ruby) -> Result<(), Error> {
     )?;
     class.define_method(id!(ruby, "scheduled"), method!(Context::scheduled, 0))?;
 
+    held::define_methods(ruby, class)?;
     vending::define_methods(ruby, class)
 }
 
