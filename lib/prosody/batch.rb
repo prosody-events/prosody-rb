@@ -57,17 +57,22 @@ module Prosody
   #   private +Kernel#abort+.
   # - +size+ returns the size of the work, as an Integer. +max_size+ needs it.
   # - +merge!(other)+ adds the work of +other+ to the receiver and does not
-  #   change +other+, as +Hash#merge!+ does. +max_wait+ needs it.
+  #   change +other+, as +Array#concat+ does. +max_wait+ needs it. Without
+  #   +max_wait+, Prosody never calls it. A group flushes a new object from
+  #   the factory, so +flush+ must get all its work through +merge!+.
   #
   # @param factory [Class, #call] a class whose +new+ takes no arguments, or an
   #   object whose +call+ returns a new batch object. The factory can do I/O.
   #   Prosody finds the methods of a class when you subscribe, and the methods
   #   of each object that a +call+ returns.
   # @param max_wait [Numeric, nil] seconds that an attempt waits for other keys
-  #   to join a group flush
-  # @param max_size [Integer, nil] the +size+ at which the object ends its run
-  # @param max_messages [Integer, nil] the messages at which the object ends
-  #   its run
+  #   to join a group flush. A class without +merge!+ makes +subscribe+ raise.
+  #   An object without +merge!+ from a +call+ factory fails its event as
+  #   transient, and Prosody retries the event until you fix the factory.
+  # @param max_size [Integer, nil] the +size+ after which a key run ends. The
+  #   object then flushes alone at the end of the attempt.
+  # @param max_messages [Integer, nil] the messages in one object after which a
+  #   key run ends
   # @return [BatchDefinition] a frozen definition
   # @raise [TypeError] if the factory is not a class and has no +call+
   #

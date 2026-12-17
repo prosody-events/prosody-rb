@@ -467,12 +467,16 @@ This prevents endless loops where a service consumes its own produced messages.
 
 ## Message Deduplication
 
-Prosody uses the identity of each record to detect duplicate messages. The identity is the record's `record-id` header,
-which holds the JSON payload's `id` field when the payload has one. A record without the header, such as one from an
-older producer, uses the payload's `id` field. For a consumer group and idempotence version, messages with the same ID,
-key, topic, and partition share a deduplication record. Other messages can arrive between duplicates. Prosody skips a
-duplicate while its record remains in the cache or persistent store. Deduplication is best-effort; handlers must remain
-idempotent.
+Prosody uses the identity of each message to detect duplicate messages. The identity is the `record-id` header. A
+message without the header uses the JSON payload's `id` field, or its Kafka offset without one.
+
+Every record that Prosody sends carries a `record-id` header: the payload's `id` field, or else an identity that Prosody
+makes. You never supply it. A consumer on Prosody 0.10.0 or later uses it to skip a copy of a record that it already
+processed.
+
+For a consumer group and idempotence version, messages with the same identity, key, topic, and partition share a
+deduplication record. Other messages can arrive between duplicates. Prosody skips a duplicate while its record remains
+in the cache or persistent store. Deduplication is best-effort; handlers must remain idempotent.
 
 The deduplication system uses:
 - A **global in-memory cache** shared across all partitions, surviving partition reassignments within a process
@@ -823,11 +827,13 @@ A subscription takes at most 8 batch definitions. A zero limit, an unknown optio
 
 ### Group flushes
 
-A batch with `merge!` can have a `max_wait`, in seconds. An attempt then waits up to that time for the attempts of other keys to join its group. For a group of two or more keys, Prosody makes a new object from the factory, merges the object of each key into it, and flushes that group object once. A group of one key flushes its own object.
+`merge!` alone changes nothing, because groups start only when the batch also sets `max_wait`. Without `max_wait`, the object of each key flushes alone, and Prosody never calls `merge!`. With `max_wait`, an attempt can wait up to that many seconds before its flush, so that the attempts of other keys can join its group. For a group of two or more keys, Prosody calls the factory once more and merges the object of each key into that group object. Prosody then flushes the group object once, not the object that your handler wrote to. So `flush` must get all its work through `merge!`, never from another field of a key's object, such as a connection or a transaction that it holds.
 
-If the group fails, each key gets its own object back and flushes it alone. A group failure never fails another key. A retry after a failure and a `context.commit` never join a group. `post_flush` runs on the object of each key, not on the group object.
+A group of one key flushes its own object. If the group fails, each key gets its own object back and flushes it alone. A group failure never fails another key. A retry after a failure and a `context.commit` never join a group. `post_flush` runs on the object of each key, not on the group object.
 
 `merge!` must copy the work of the other object into this object, and change only this object, as `Array#concat` does. The group object must flush the same work, under the same ids, as its keys would flush alone.
+
+If a class without `merge!` has a `max_wait`, `subscribe` raises at once, and the error names the missing method. If a `call` factory returns an object without `merge!`, its event fails as transient. Prosody logs an error and retries the event until you fix the factory.
 
 No group goes past `max_size` or `max_messages`. An object at a limit flushes alone. `max_wait` must not be above the flush budget: a quarter of the smaller of the handler timeout and the stall threshold less the handler timeout. With the default settings it is 15 seconds. A `max_wait` also needs `max_concurrency` and `max_uncommitted` of at least 4. Otherwise `subscribe` raises.
 
@@ -854,8 +860,6 @@ def on_message(context, message)
   context.batch(ROWS) { |batch| batch.rows << message.payload }
 end
 ```
-
-Every record that Prosody sends carries an identity in its `record-id` header: the payload's `id`, or else an identity that Prosody makes. You never supply an identity.
 
 Finish all work that uses the context before your handler returns. A batch access, a held send, a `context.commit`, and a keyed-state handle fail after the handler call returns.
 

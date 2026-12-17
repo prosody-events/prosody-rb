@@ -153,7 +153,7 @@ Register keyed-state collections before you subscribe. Persistence is backed by 
 | `subsystem` / `PROSODY_SUBSYSTEM` | Subsystem name used to advertise JSON and set collections whose definitions set `published: true` | (none) |
 | `state_cache_dir` / `PROSODY_STATE_CACHE_DIR` | Directory for the local keyed-state caches. Each consumer opens its cache in a new subdirectory and removes it when the consumer stops, so clients can share the directory. Set a mounted path in production | `<temp>/prosody/keyed-state` |
 | `state_owned_cache_size` / `PROSODY_STATE_OWNED_CACHE_SIZE` | Capacity of the owning keyed-state cache; accepts sizes such as `64 MiB` or `500 MB` | storage-engine default |
-| `state_memtable_size` / `PROSODY_STATE_MEMTABLE_SIZE` | Budget for the in-memory writes of the local keyed-state cache, for all assigned partitions together; accepts sizes such as `192 MiB`. At least 8 MiB. Each partition uses at most 64 MiB of it | 192 MiB |
+| `state_memtable_size` / `PROSODY_STATE_MEMTABLE_SIZE` | Memory budget for the in-memory writes of all assigned partitions together. Each new partition gets an equal share, at most 64 MiB, and flushes to disk at its share. Memory use can exceed the budget after the number of assigned partitions grows. Must be at least 8 MiB. Accepts sizes such as `256 MiB` | 192 MiB |
 | `state_read_cache_size` / `PROSODY_STATE_READ_CACHE_SIZE` | Capacity of the published-state read cache; accepts sizes such as `1 MiB` | `state_owned_cache_size` or `PROSODY_STATE_OWNED_CACHE_SIZE` when set; otherwise 1 MiB |
 | `state_read_cache` / `PROSODY_STATE_READ_CACHE_TTL` | Default published-read cache TTL. Use `false` or the environment value `none` to bypass the cache | 5s |
 
